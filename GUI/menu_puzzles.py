@@ -148,7 +148,7 @@ def aller_puzzle(canvas: tk.Canvas) -> None:
     sections = {m: [] for m in ("sudoku", "windoku", "diagonal", "consécutif", "chaos", "16x16")}
     for mode, groupe in (("sudoku", "Classique"), ("windoku", "Windoku")):
         for nom, grille in origine[groupe].items():
-            if not nom.endswith(("_progression", "_resolu", "_temps")):
+            if not nom.endswith(("_progression", "_resolu", "_temps", "_erreurs")):
                 temps = origine[groupe].get(nom + "_temps") if origine[groupe].get(nom + "_resolu") else None
                 sections[mode].append((grille, temps, origine[groupe].get(nom + "_resolu"),
                                        lambda g=groupe, n=nom: ouvrir(g, n)))
