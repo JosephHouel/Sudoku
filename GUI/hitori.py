@@ -1,0 +1,358 @@
+import datetime
+import random
+import tkinter as tk
+
+from GUI.animations import retour_menu
+from GUI.boutons import Pastille
+from GUI.decorations import creer_cadre
+from Grille.historique import enregistrer_partie
+from Grille.sauvegarde import (sauvegarder, charger_sauvegardes, maj_record, supprimer_sauvegardes,
+                               compter_parties_terminees, mettre_a_jour_stats)
+
+REGLE = ("Hitori : noircis des cases pour qu'aucun chiffre ne se répète dans une ligne ou une colonne. "
+         "Deux cases noires ne se touchent jamais par un côté, et les cases blanches restent toutes reliées.")
+TAG = "hitori"
+
+
+def voisines(n, i):
+    r, c = divmod(i, n)
+    return [x for x, ok in ((i - n, r > 0), (i + n, r < n - 1), (i - 1, c > 0), (i + 1, c < n - 1)) if ok]
+
+
+def reliees(n, noires):
+    blanches = [i for i in range(n * n) if i not in noires]
+    vus, pile = {blanches[0]}, [blanches[0]]
+    while pile:
+        for j in voisines(n, pile.pop()):
+            if j not in noires and j not in vus:
+                vus.add(j)
+                pile.append(j)
+    return len(vus) == len(blanches)
+
+
+def generer_hitori(n=6):
+    """Carré latin mélangé, quelques cases noires dont le chiffre copie une case blanche de leur ligne/colonne.
+    Renvoie (grille, cases noires de la solution)."""
+    ordre = lambda: random.sample(range(n), n)
+    lignes, cols, symboles = ordre(), ordre(), ordre()
+    g = [[symboles[(lignes[r] + cols[c]) % n] + 1 for c in range(n)] for r in range(n)]
+    noires = set()
+    for i in random.sample(range(n * n), n * n):
+        if len(noires) >= n * n // 5:
+            break
+        if not any(j in noires for j in voisines(n, i)) and reliees(n, noires | {i}):
+            noires.add(i)
+    for i in noires:
+        r, c = divmod(i, n)
+        copies = [g[r][k] for k in range(n) if r * n + k not in noires and k != c]
+        copies += [g[k][c] for k in range(n) if k * n + c not in noires and k != r]
+        g[r][c] = random.choice(copies)
+    return g, noires
+
+
+class Hitori:
+    def __init__(self, canvas, n=6, dif=None, sauv=None):
+        cv = self.cv = canvas
+        self.dif, self.record, self.origine, self.source = dif, None, None, None
+        self.noires, self.aides, self.pile, self.refaire = set(), set(), [], []
+        self.fini, self.temps, self.erreurs, self.joue, self.modal, self.verif = False, 0, 0, 0, None, True
+        if sauv:
+            ex = sauv.get("extra") or {}
+            self.n = len(sauv["grille_actuelle"])
+            self.val = [v for ligne in sauv["grille_actuelle"] for v in ligne]
+            self.sol, self.dif = set(ex.get("sol", [])), sauv.get("difficulte")
+            if sauv["statut"] == "terminee":
+                self.origine = sauv["date"]
+            else:
+                self.source, self.origine = sauv["date"], ex.get("origine")
+                self.noires, self.aides, self.temps = set(ex.get("noires", [])), set(ex.get("aides", [])), sauv.get("temps", 0)
+        else:
+            self.n = n
+            g, self.sol = generer_hitori(n)
+            self.val = [v for ligne in g for v in ligne]
+        if self.origine:
+            self.record = next((s["temps"] for s in charger_sauvegardes()
+                                if s["date"] == self.origine and s["statut"] == "terminee"), None)
+        n = self.n
+        t = self.t = 80 if n <= 6 else 68
+        x0, y0 = (1280 - n * t) // 2, (720 - n * t) // 2
+        self.rects, self.textes = [], []
+        for i in range(n * n):
+            x, y = x0 + i % n * t, y0 + i // n * t
+            r = cv.create_rectangle(x, y, x + t, y + t, fill="#ffffff", outline="#000000", width=2, tags=TAG)
+            s = cv.create_text(x + t // 2, y + t // 2, text=self.val[i], font=("Century", 26), tags=TAG)
+            for item in (r, s):
+                cv.tag_bind(item, "<Button-1>", lambda e, i=i: self.cliquer(i))
+            self.rects.append(r)
+            self.textes.append(s)
+        self.horloge = cv.create_text(640, 24, font=("Century", 20), tags=TAG)
+        self.message = cv.create_text(1140, 80, anchor=tk.N, font=("Bell MT", 14, "bold"), width=240, tags=TAG)
+        cv.create_text(640, 672, text=REGLE, width=900, font=("Century", 12), tags=TAG)
+        if self.record is not None:
+            cv.create_text(1130, 70, text=f"Meilleur temps : {self.record // 60:02d}:{self.record % 60:02d}",
+                           font=("Century", 15, "bold"), tags=TAG)
+        for k, (nom, action) in enumerate((("Aide", self.aide), ("Sauvegarder", self.sauver),
+                                            ("Recommencer", self.recommencer), ("Retour", self.retour))):
+            Pastille(cv, (160, 173 + 125 * k), 200, 76, nom, lambda f=action: self.modal or f(),
+                     police=("Cooper Black", 16), tags=(TAG,), epaisseur=2)
+        agir = lambda f: (lambda: None if self.modal else f())
+        def rond(x, symbole, action, info, **kw):
+            return Pastille(cv, (x, 24), 40, 40, symbole, agir(action), style="ardoise", info=info, tags=(TAG,), **kw)
+        rond(24, "↶", lambda: self.historique(self.pile, self.refaire), "Annuler (Ctrl+Z)")
+        rond(74, "↷", lambda: self.historique(self.refaire, self.pile), "Rétablir (Ctrl+Y)")
+        self.ic_verif = rond(1160, "✔", self.basculer_verif, "Vérification auto")
+        self.ic_verif.actif = True
+        self.ic_verif.peindre()
+        rond(1208, "ℹ", self.regles, "Règles")
+
+        def dessin(cx, cy, tag):
+            for d in (-8, 3):
+                cv.create_rectangle(cx + d, cy - 9, cx + d + 5, cy + 9, fill="#ffffff", outline="#ffffff", tags=tag)
+        Pastille(cv, (1256, 24), 40, 40, " ", lambda: self.pause(), style="ardoise", info="Pause / reprendre (P)",
+                 tags=(TAG,), dessin=dessin)
+        cv.bind_all("<KeyPress>", self.touche)
+        fenetre = cv.winfo_toplevel()
+        fenetre.protocol("WM_DELETE_WINDOW", lambda: (self.quitter(), fenetre.destroy()))
+        self.peindre()
+        self.chrono()
+
+    # ---------- règles ----------
+    def fautes(self):
+        n, faux = self.n, set()
+        for i in self.noires:
+            voisines_noires = [j for j in voisines(n, i) if j in self.noires]
+            if voisines_noires:
+                faux |= {i, *voisines_noires}
+        for serie in [[r * n + c for c in range(n)] for r in range(n)] + [[r * n + c for r in range(n)] for c in range(n)]:
+            blancs = [i for i in serie if i not in self.noires]
+            faux |= {i for i in blancs if sum(self.val[j] == self.val[i] for j in blancs) > 1}
+        return faux
+
+    def fautes_vue(self):
+        """Erreurs visibles : cases noires collées, ou noircir un chiffre sans doublon dans sa ligne et sa colonne."""
+        n, faux = self.n, set()
+        for i in self.noires:
+            r, c = divmod(i, n)
+            doublon = any(self.val[r * n + k] == self.val[i] for k in range(n) if k != c) or \
+                any(self.val[k * n + c] == self.val[i] for k in range(n) if k != r)
+            if not doublon or any(j in self.noires for j in voisines(n, i)):
+                faux.add(i)
+        return faux
+
+    def peindre(self):
+        faux = self.fautes_vue() if self.verif else set()
+        for i, (r, s) in enumerate(zip(self.rects, self.textes)):
+            noire = i in self.noires
+            self.cv.itemconfig(r, fill="#2b2b2b" if noire else "#bbebbb" if self.fini else "#ffffff",
+                               outline="#2ECC71" if i in self.aides else "#E05555" if noire and i in faux else "#000000",
+                               width=4 if i in self.aides else 2)
+            self.cv.itemconfig(s, fill="#777777" if noire else "#000000")
+
+    # ---------- actions ----------
+    def etat(self):
+        return set(self.noires), set(self.aides)
+
+    def historique(self, source, cible):
+        if self.fini or not source:
+            return
+        cible.append(self.etat())
+        self.noires, self.aides = source.pop()
+        self.apres_coup()
+
+    def cliquer(self, i):
+        if self.fini or self.modal or i in self.aides:
+            return
+        self.pile.append(self.etat())
+        self.refaire.clear()
+        self.noires ^= {i}
+        if i in self.noires and i in self.fautes_vue():
+            self.erreurs += 1
+            mettre_a_jour_stats("erreur")
+        self.apres_coup()
+
+    def apres_coup(self):
+        if not self.fautes() and reliees(self.n, self.noires):
+            self.victoire()
+        self.peindre()
+
+    def aide(self):
+        """Corrige une case : d'abord une case noircie à tort, sinon une case noire de la solution."""
+        if self.fini:
+            return
+        mauvaises = [i for i in self.noires - self.sol if i not in self.aides]
+        manquantes = [i for i in self.sol - self.noires if i not in self.aides]
+        cibles = mauvaises or manquantes
+        if not cibles:
+            self.cv.itemconfig(self.message, text="Pas d'aide disponible")
+            return
+        self.pile.append(self.etat())
+        i = random.choice(cibles)
+        self.noires ^= {i}
+        self.aides.add(i)
+        mettre_a_jour_stats("aide")
+        self.apres_coup()
+
+    def basculer_verif(self):
+        self.verif = not self.verif
+        self.ic_verif.actif = self.verif
+        self.ic_verif.peindre()
+        self.peindre()
+
+    def touche(self, e):
+        k, ctrl = e.keysym.lower(), e.state & 4
+        if self.modal:
+            if e.keysym in ("Return", "Escape"):
+                self.modal(e.keysym == "Return")
+        elif ctrl and k in ("z", "y"):
+            self.historique(*((self.pile, self.refaire) if k == "z" else (self.refaire, self.pile)))
+        elif k == "p" and not ctrl:
+            self.pause()
+        elif k == "h" and not ctrl:
+            self.aide()
+
+    # ---------- fenêtres intégrées ----------
+    def fenetre(self, titre, valider, texte_valider, saisie=False, cacher=False):
+        cv = self.cv
+        if cacher:
+            a, b = cv.coords(self.rects[0]), cv.coords(self.rects[-1])
+            cv.create_rectangle(a[0] - 2, a[1] - 2, b[2] + 2, b[3] + 2, fill=cv["bg"], width=3, tags="fenetre")
+        creer_cadre(canvas=cv, coord=(430, 240), largeur=420, hauteur=240, couleur="#4373A3", rayon_coins=20, tag="fenetre")
+        cv.create_text(640, 285, text=titre, fill="#ffffff", font=("Cooper Black", 20), tags="fenetre")
+        entree = None
+        if saisie:
+            entree = tk.Entry(cv, justify="center", font=("Century", 16), relief="flat")
+            cv.create_window(640, 345, window=entree, width=340, height=40, tags="fenetre")
+            entree.focus_set()
+
+        def fermer(ok):
+            nom = entree.get() if entree else None
+            cv.delete("fenetre", "pastille_fenetre")
+            if entree:
+                entree.destroy()
+            cv.delete("infobulle")
+            cv.focus_set()
+            self.modal = None
+            if ok:
+                valider(nom) if saisie else valider()
+        self.modal = fermer
+        for x, texte, ok in ((455, texte_valider, True), (650, "Annuler", False)):
+            Pastille(cv, (x + 87, 417), 175, 65, texte, lambda ok=ok: fermer(ok), style="bleu",
+                     police=("Cooper Black", 16), tags=("pastille_fenetre",), epaisseur=2)
+
+    def pause(self):
+        if self.modal and getattr(self, "en_pause", False):
+            self.modal(False)
+        elif not self.fini and not self.modal:
+            self.en_pause = True
+            self.fenetre("Pause", lambda: setattr(self, "en_pause", False), "Reprendre", cacher=True)
+
+    def regles(self):
+        if self.modal:
+            return
+        cv = self.cv
+        creer_cadre(canvas=cv, coord=(400, 190), largeur=480, hauteur=300, couleur="#4373A3", rayon_coins=20, tag="fenetre")
+        cv.create_text(640, 228, text="Règles - hitori", fill="#ffffff", font=("Cooper Black", 18), tags="fenetre")
+        cv.create_text(640, 328, width=420, fill="#ffffff", font=("Century", 11), tags="fenetre",
+                       text=REGLE + "\n\nRaccourcis : P pause · H aide\nCtrl+Z annuler · Ctrl+Y rétablir")
+
+        def fermer(ok):
+            cv.delete("fenetre", "pastille_fenetre")
+            cv.delete("infobulle")
+            self.modal = None
+        self.modal = fermer
+        Pastille(cv, (640, 447), 200, 55, "Fermer", lambda: fermer(True), style="bleu", police=("Cooper Black", 16),
+                 tags=("pastille_fenetre",), epaisseur=2)
+
+    def recommencer(self):
+        def valider():
+            self.noires, self.aides, self.pile, self.refaire = set(), set(), [], []
+            self.fini, self.temps, self.erreurs = False, 0, 0
+            self.cv.itemconfig(self.message, text="")
+            self.peindre()
+        self.fenetre("Effacer tes réponses ?", valider, "Recommencer")
+
+    # ---------- sauvegardes et statistiques ----------
+    def enregistrer(self, nom, statut):
+        n, en_cours = self.n, statut == "en_cours"
+        sauvegarder(nom=nom, grille_actuelle=[self.val[r * n:r * n + n] for r in range(n)], grille_complete=None,
+                    cases_verr_indices=[], indices_cases_aide=sorted(self.aides) if en_cours else [],
+                    temps=self.temps, date=datetime.datetime.now().strftime("%d/%m/%Y - %Hh %Mmin %Ss"),
+                    type_grille="hitori", statut=statut, difficulte=self.dif,
+                    extra={"sol": sorted(self.sol), "noires": sorted(self.noires) if en_cours else [],
+                           "aides": sorted(self.aides) if en_cours else [],
+                           "origine": self.origine if en_cours else None})
+        if en_cours:
+            self.source = charger_sauvegardes()[0]["date"]
+
+    def oublier_en_cours(self):
+        if self.source:
+            supprimer_sauvegardes(indices=[i for i, s in enumerate(charger_sauvegardes())
+                                           if s["date"] == self.source and s["statut"] == "en_cours"])
+            self.source = None
+
+    def sauver(self):
+        def valider(nom):
+            self.oublier_en_cours()
+            self.enregistrer(nom.strip() or "Aucun nom", "en_cours")
+            self.cv.itemconfig(self.message, text="Partie sauvegardée")
+            self.cv.after(2500, lambda: self.fini or self.cv.itemconfig(self.message, text=""))
+        self.fenetre("Nom de la sauvegarde", valider, "Sauvegarder", saisie=True)
+
+    def enregistrer_temps(self):
+        if self.joue > 0:
+            mettre_a_jour_stats("temps_total", quantite=self.joue)
+            self.joue = 0
+
+    def victoire(self):
+        self.fini = True
+        t = self.temps
+        self.cv.itemconfig(self.message, text=f"Grille terminée !\n{t // 60:02d}:{t % 60:02d} · {self.erreurs} erreur(s) · "
+                                              f"{len(self.aides)} aide(s)")
+        niveau = {1: "facile", 2: "moyen", 3: "difficile", 4: "tres_difficile"}.get(self.dif)
+        mettre_a_jour_stats("termine", niveau)
+        mettre_a_jour_stats("temps_termine", quantite=t)
+        mettre_a_jour_stats("chronometrees")
+        self.enregistrer_temps()
+        nouveaux = enregistrer_partie("hitori", self.dif, t, self.erreurs, len(self.aides),
+                                      record=self.record is not None and t < self.record)
+        self.oublier_en_cours()
+        if self.record is None:
+            self.enregistrer(f"Partie terminée n°{compter_parties_terminees() + 1}", "terminee")
+        elif t < self.record:
+            self.record = t
+            maj_record(date=self.origine, temps=t)
+            self.cv.itemconfig(self.message, text="Nouveau record !\n" + self.cv.itemcget(self.message, "text"))
+            self.clignoter()
+        if nouveaux:
+            self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\n★ {len(nouveaux)} succès débloqué(s)")
+
+    def clignoter(self, etape=0):
+        """Jaune clignotant à 1 Hz pendant 4 s quand le record est battu."""
+        if not self.cv.find_withtag(self.horloge):
+            return
+        self.peindre()
+        if etape < 8:
+            if etape % 2 == 0:
+                for r in self.rects:
+                    self.cv.itemconfig(r, fill="#FFE600")
+            self.cv.after(500, self.clignoter, etape + 1)
+
+    def chrono(self):
+        if not self.cv.find_withtag(self.horloge):
+            return
+        self.cv.itemconfig(self.horloge, text=f"{self.temps // 60:02d}:{self.temps % 60:02d}")
+        if not self.fini and not self.modal:
+            self.temps += 1
+            self.joue += 1
+        self.cv.after(1000, self.chrono)
+
+    def quitter(self):
+        self.enregistrer_temps()
+
+    def retour(self):
+        self.quitter()
+        self.cv.unbind_all("<KeyPress>")
+        fenetre = self.cv.winfo_toplevel()
+        fenetre.protocol("WM_DELETE_WINDOW", fenetre.destroy)
+        self.cv.delete("infobulle")
+        retour_menu(canvas=self.cv, tags_ou_ids=[TAG])
