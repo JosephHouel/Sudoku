@@ -1810,7 +1810,7 @@ def creer_fiche_puzzle(
         largeur: int,
         hauteur: int,
         tag: str,
-        image: str,
+        image: list,
         couleur_fond: str,
         couleur_bordure: str, 
         couleur_texte: str, 
@@ -1840,20 +1840,15 @@ def creer_fiche_puzzle(
         outline=couleur_fond
     )
 
-    # Ajout de l'image
-    image = Image.open(image)
-    image = image.resize((100, 100))
-    image_tk = ImageTk.PhotoImage(image)
-    image_canvas: int = canvas.create_image(
-        (x_fond + largeur_fond // 6 + 7, y_fond + hauteur_fond // 2),
-        anchor=tk.CENTER,
-        image=image_tk
-    )
-    if not hasattr(canvas, "images"):
-        canvas.images = []
-    canvas.images.append(image_tk)  # Garder une référence à l'image
+    # aperçu dessiné : les cases déjà remplies forment le motif de la grille
+    n = len(image)
+    cote = 100 / n
+    x_ap, y_ap = x_fond + largeur_fond // 6 + 7 - 50, y_fond + hauteur_fond // 2 - 50
+    apercu = [canvas.create_rectangle(x_ap + c * cote, y_ap + l * cote, x_ap + (c + 1) * cote, y_ap + (l + 1) * cote,
+                                      fill="#5C8DBD" if image[l][c] else "#eeeeee", outline="#999999", tags=tag)
+              for l in range(n) for c in range(n)]
     fiche: dict[str, list[int] | dict[str, int]] = \
-        {"fond": fond, "bordure": bordure, "image" : image_canvas}
+        {"fond": fond, "bordure": bordure, "image" : apercu}
     
     y_boutons: int = y_fond + hauteur_fond // 5
     hauteur_boutons: int = 3 * hauteur_fond // 5

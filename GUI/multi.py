@@ -4,6 +4,7 @@ horloge, modal, TAG, pal()."""
 import tkinter as tk
 
 from GUI.boutons import Pastille
+from Grille.elo import elo
 from GUI.decorations import creer_cadre
 
 PODIUM = ["#F5C542", "#C9CED6", "#D9955B"]  # or, argent, bronze ; les autres rangs ont une couleur plus neutre
@@ -21,6 +22,7 @@ class Multi:
     def creer_chat(self):
         """Discussion avec l'adversaire, en bas à droite."""
         cv, T = self.cv, self.pal()
+        self.duo.envoyer({"type": "elo", "elo": elo()})
         self.chat, self.chat_entree = [], tk.Entry(cv, font=("Century", 11), relief="flat", highlightthickness=2,
                                                    highlightbackground="#939393", highlightcolor="#5C8DBD")
         cv.create_rectangle(975, 560, 1265, 714, fill=T["case"], outline=T["trait"], width=2, tags=(self.TAG, "chat"))
@@ -62,7 +64,7 @@ class Multi:
     def lignes(self):
         """Joueurs classés : (ceux qui ont fini par temps, ceux qui jouent par progression, ceux qui sont partis)."""
         toutes = [{"id": self.mon_id, "nom": "Toi", "temps": self.mon_temps, "n": self.mon_n, "present": True,
-                   "moi": True}] + [dict(a, id=k, moi=False) for k, a in self.adv.items()]
+                   "moi": True, "elo": elo()}] + [dict(a, id=k, moi=False) for k, a in self.adv.items()]
         finis = sorted((l for l in toutes if l["temps"] is not None), key=lambda l: l["temps"])
         en_jeu = sorted((l for l in toutes if l["temps"] is None and l["present"]), key=lambda l: -l["n"])
         return finis, en_jeu, [l for l in toutes if l["temps"] is None and not l["present"]]
@@ -70,7 +72,7 @@ class Multi:
     def maj_tableau(self):
         """Tableau en direct à gauche : les arrivées se placent au podium au fur et à mesure."""
         finis, en_jeu, partis = self.lignes()
-        signature = [(l["id"], l["temps"], l["n"], l["present"]) for l in finis + en_jeu + partis]
+        signature = [(l["id"], l["temps"], l["n"], l["present"], l.get("elo")) for l in finis + en_jeu + partis]
         if signature == self.signature:
             return
         self.signature = signature
@@ -82,13 +84,15 @@ class Multi:
             fini, parti = l["temps"] is not None, l in partis
             fond = couleur_rang(k) if fini else T["verr"] if parti else T["case"]
             texte = "#222222" if fini else "#888888" if parti else T["texte"]
-            cv.create_rectangle(20, y, 300, y + 30, fill=fond, outline=T["trait"], tags=(self.TAG, "tab"))
+            cv.create_rectangle(20, y, 300, y + 36, fill=fond, outline=T["trait"], tags=(self.TAG, "tab"))
             droite = f"{l['temps'] // 60:02d}:{l['temps'] % 60:02d}" if fini else "parti" if parti else f"{l['n']}/{self.total}"
             for x, txt, ancre, police in ((32, rang_txt(k) if fini else "—" if not parti else "×", tk.W, ("Century", 11, "bold")),
                                           (76, l["nom"][:10], tk.W, ("Century", 11, "bold" if l["moi"] else "normal")),
                                           (290, droite, tk.E, ("Century", 11))):
-                cv.create_text(x, y + 15, text=txt, anchor=ancre, font=police, fill=texte, tags=(self.TAG, "tab"))
-            y += 34
+                cv.create_text(x, y + (13 if x == 76 else 18), text=txt, anchor=ancre, font=police, fill=texte, tags=(self.TAG, "tab"))
+            cv.create_text(76, y + 27, text=f"Elo {l.get('elo', '…')}", anchor=tk.W, font=("Century", 8),
+                           fill=texte, tags=(self.TAG, "tab"))
+            y += 39
 
     def verifier_fin(self):
         """Quand tout le monde a fini (ou quitté), le classement final glisse à l'écran."""
@@ -117,10 +121,12 @@ class Multi:
             items = [cv.create_rectangle(x0 + 30, y, x0 + 570, y + 46, fill=fond, outline="#ffffff", width=2, tags="final"),
                      cv.create_text(x0 + 60, y + 23, text=rang_txt(k) if fini else "×", anchor=tk.W,
                                     font=("Century", 18, "bold"), fill="#222222", tags="final"),
-                     cv.create_text(x0 + 130, y + 23, text=l["nom"] + (" (toi)" if l["moi"] else ""), anchor=tk.W,
+                     cv.create_text(x0 + 130, y + 17, text=l["nom"] + (" (toi)" if l["moi"] else ""), anchor=tk.W,
                                     font=("Century", 16, "bold" if l["moi"] else "normal"), fill="#222222", tags="final"),
                      cv.create_text(x0 + 550, y + 23, anchor=tk.E, font=("Century", 16), fill="#222222", tags="final",
                                     text=f"{l['temps'] // 60:02d}:{l['temps'] % 60:02d}" if fini else "abandon")]
+            items.append(cv.create_text(x0 + 130, y + 37, text=f"Elo {l.get('elo', '…')}", anchor=tk.W,
+                                        font=("Century", 9), fill="#222222", tags="final"))
             for it in items:
                 cv.move(it, 700, 0)  # hors écran, à droite
             self.glisser(items, 250 * k)
@@ -152,7 +158,9 @@ class Multi:
             genre, a = m.get("type"), self.adv.get(m.get("de", 0))
             if a is None:
                 continue
-            if genre == "chat":
+            if genre == "elo":
+                a["elo"] = m.get("elo")
+            elif genre == "chat":
                 self.message_chat(f"{a['nom']} : {str(m.get('texte', ''))[:120]}")
             elif genre == "prog":
                 a["n"] = m["n"]

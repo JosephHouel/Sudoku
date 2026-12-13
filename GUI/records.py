@@ -4,7 +4,10 @@ from GUI.fenetre import LARGEUR_PIXEL_FENETRE, HAUTEUR_PIXEL_FENETRE
 from GUI.widgets import creer_boutton_arrondi, survole_non_survole
 from GUI.animations import retour_menu
 from GUI.decorations import creer_cadre
-from Grille.historique import charger, MODES, SUCCES
+from Grille.historique import charger, MODES, SUCCES, CATEGORIES
+from Grille.elo import elo, niveau
+from GUI.boutons import Pastille
+from GUI.succes import aller_succes
 
 DIFFICULTES = {1: "facile", 2: "moyen", 3: "difficile", 4: "très difficile"}
 
@@ -31,20 +34,29 @@ def aller_records(canvas: tk.Canvas) -> None:
     for i, mode in enumerate(MODES):
         pris = [p for p in h["parties"] if p["mode"] == mode]
         meilleur = min(pris, key=lambda p: p["temps"]) if pris else None
-        canvas.create_text(60, 190 + 45 * i, text=mode.capitalize(), fill=BLANC, font=(POLICE, 15),
+        canvas.create_text(60, 185 + 40 * i, text=mode.capitalize(), fill=BLANC, font=(POLICE, 15),
                            anchor=tk.W, tags=TAG)
-        canvas.create_text(400, 190 + 45 * i, anchor=tk.E, fill=BLANC if meilleur else "#8a8a8a",
+        canvas.create_text(400, 185 + 40 * i, anchor=tk.E, fill=BLANC if meilleur else "#8a8a8a",
                            font=(POLICE, 15), tags=TAG,
                            text=f"{temps_txt(meilleur['temps'])} ({DIFFICULTES.get(meilleur['dif'], '-')})"
                            if meilleur else "-")
-    # succès
-    titre(460, f"Succès ({len(h['succes'])}/{len(SUCCES)})")
-    for i, (cle, (nom, desc)) in enumerate(SUCCES.items()):
-        ok = cle in h["succes"]
-        canvas.create_text(460, 188 + 31 * i, text=f"{'★' if ok else '☆'} {nom}", fill="#F1C40F" if ok else "#8a8a8a",
-                           font=(POLICE, 14, "bold"), anchor=tk.W, tags=TAG)
-        canvas.create_text(820, 188 + 31 * i, text=desc, fill=BLANC if ok else "#8a8a8a",
-                           font=(POLICE, 10), anchor=tk.E, tags=TAG)
+    # succès : avancement par catégorie, détail sur une page déroulante
+    titre(460, f"Succès ({sum(k in h['succes'] for k in SUCCES)}/{len(SUCCES)})")
+    for i, cat in enumerate(CATEGORIES):
+        cles = [k for k, v in SUCCES.items() if v[0] == cat]
+        fait, y = sum(k in h["succes"] for k in cles), 180 + 37 * i
+        canvas.create_text(460, y, text=cat, fill=BLANC, font=(POLICE, 14), anchor=tk.W, tags=TAG)
+        canvas.create_text(820, y, text=f"{fait}/{len(cles)}", fill=BLANC, font=(POLICE, 13), anchor=tk.E, tags=TAG)
+        canvas.create_rectangle(460, y + 13, 820, y + 19, fill="#2b2b2b", outline="", tags=TAG)
+        if fait:
+            canvas.create_rectangle(460, y + 13, 460 + 360 * fait // len(cles), y + 19, fill="#F1C40F",
+                                    outline="", tags=TAG)
+
+    def voir():
+        canvas.delete(TAG, "bouton_records_retour")
+        aller_succes(canvas, lambda: aller_records(canvas))
+    Pastille(canvas, (640, 468), 280, 46, "Voir tous les succès", voir, style="bleu",
+             police=("Century", 14, "bold"), tags=(TAG,))
     # durée des dernières parties
     titre(880, "Dernières parties")
     dernieres = h["parties"][-15:]
@@ -59,6 +71,13 @@ def aller_records(canvas: tk.Canvas) -> None:
     else:
         canvas.create_text(1050, 300, text="Aucune partie\nterminée pour l'instant", fill="#8a8a8a",
                            font=(POLICE, 14), justify=tk.CENTER, tags=TAG)
+    pct, rang, teinte = niveau()
+    canvas.create_text(40, 532, text=f"{rang} · {pct} %", anchor=tk.W, fill=teinte,
+                       font=(POLICE, 17, "bold"), tags=TAG)
+    canvas.create_rectangle(250, 524, 1090, 540, fill="#2b2b2b", outline="", tags=TAG)
+    if pct:
+        canvas.create_rectangle(250, 524, 250 + 840 * pct // 100, 540, fill=teinte, outline="", tags=TAG)
+    canvas.create_text(1240, 532, text=f"Elo {elo()}", anchor=tk.E, fill=BLANC, font=(POLICE, 17, "bold"), tags=TAG)
     # retour
     couleurs = {"couleur_fond": "#939393", "couleur_bordure": "#ADADAD",
                 "couleur_fond_surv": "#636363", "couleur_bordure_surv": "#454545"}

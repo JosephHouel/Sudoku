@@ -11,6 +11,8 @@ from Grille.reseau import Liaison, ip_locale, PORT
 
 MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "hitori"]
 DIFS = {1: "Facile", 2: "Moyen", 3: "Difficile", 4: "Très difficile"}
+from GUI.presse_papiers import copier as copier_texte
+
 TAG = "duo"
 
 
@@ -44,8 +46,9 @@ class PageDuo:
                                     justify=tk.CENTER, tags=TAG)
         self.statut = cv.create_text(640, 565, width=1050, fill="#F1C40F", font=("Century", 13, "bold"),
                                      justify=tk.CENTER, tags=TAG)
-        self.p_lancer = Pastille(cv, (900, 650), 280, 50, "Lancer la partie", self.demarrer_hote, style="bleu", **p)
-        cv.itemconfig(self.p_lancer.parts["texte"], state="hidden")
+        self.p_lancer = Pastille(cv, (900, 650), 280, 50, "Lancer la partie", self.demarrer_hote, style="bleu",
+                                 police=p["police"], tags=(TAG, "lancer"))
+        cv.itemconfig("lancer", state="hidden")
         Pastille(cv, (500, 650), 240, 50, "Retour", self.retour, style="gris", **p)
         self.attendre()
 
@@ -63,6 +66,7 @@ class PageDuo:
         self.maj_choix()
 
     def dire(self, texte):
+        self.cv.delete("copier")  # le bouton ne reste qu'à côté de l'adresse
         self.cv.itemconfig(self.statut, text=texte)
 
     def afficher_salle(self, joueurs):
@@ -76,7 +80,18 @@ class PageDuo:
         self.liaison.heberger()
         if self.liaison.etat != "erreur":
             self.dire(f"Dis à tes amis de rejoindre à l'adresse : {ip_locale()}   (port {PORT})")
+            self.bouton_copier(ip_locale())
             self.afficher_salle({0: self.nom})
+
+    def bouton_copier(self, adresse):
+        """Petit bouton à droite du code de la partie (l'adresse de l'hôte)."""
+        def copier():
+            ok = copier_texte(self.cv, adresse)
+            self.cv.itemconfig(bouton.parts["texte"], text="Copié ✓" if ok else "Échec")
+        droite = self.cv.bbox(self.statut)[2]
+        bouton = Pastille(self.cv, (droite + 66, 565), 104, 32, "Copier", copier, style="gris",
+                          police=("Century", 11, "bold"), info="Copier le code de la partie",
+                          tags=(TAG, "copier"), epaisseur=2)
 
     def rejoindre(self):
         if self.liaison or not self.entree.get().strip():
@@ -99,7 +114,7 @@ class PageDuo:
                 self.salle = joueurs
                 self.afficher_salle(joueurs)
                 liaison.envoyer({"type": "salle", "joueurs": joueurs})
-            self.cv.itemconfig(self.p_lancer.parts["texte"], state="normal" if len(joueurs) > 1 else "hidden")
+            self.cv.itemconfig("lancer", state="normal" if len(joueurs) > 1 else "hidden")
         elif liaison and self.role == "invite":
             if liaison.etat == "connecte" and not self.salle:
                 self.salle = {-1: self.nom}

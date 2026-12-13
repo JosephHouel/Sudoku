@@ -1,5 +1,7 @@
 import tkinter as tk
 import json
+from Grille.historique import charger
+from GUI.animations import supprimer_elements
 
 from GUI.fenetre import LARGEUR_PIXEL_FENETRE, HAUTEUR_PIXEL_FENETRE
 from GUI.animations import mouvement_exterieur_fond_menu, retour_menu
@@ -119,170 +121,73 @@ def aller_puzzle(canvas: tk.Canvas) -> None:
         )
     )
 
-    X_COORDS: list[int] = [20, 350]
-    ECART_VERTICAL_FICHES: int = 30
-    LARGEUR_FICHES: int = LARGEUR_CANVAS_DEFILEMENT - LARGEUR_BARRE_DEFILEMENT - 2 * X_COORDS[0]
-    HAUTEUR_FICHES: int = 125
-    EPAISSEUR_BORDURE_FICHE: int = 7
-    EPAISSEUR_BORDURE_BOUTONS: int = 5
-
-    COULEURS_FICHES: dict[str, str] = {
-        "couleur_fond" : "#555555",
-        "couleur_bordure" : "#666666", 
-        "couleur_fond_surv" : "#474747",
-        "couleur_bordure_surv" : "#393939"
-    }
-
-    canvas_defilement.create_text(
-        (X_COORDS[0], ECART_VERTICAL_FICHES),
-        anchor=tk.NW,
-        text="Sudoku:",
-        fill=COULEUR_TEXT,
-        font=(POLICE, 28),
-        tags=TAG
-    )
-
-    ECART_VERTICAL_FICHES: int = 30
-    LARGEUR_FICHES: int = (LARGEUR_CANVAS_DEFILEMENT - LARGEUR_BARRE_DEFILEMENT - 2 * X_COORDS[0]) // 2 - 15 
-    HAUTEUR_FICHES: int = 120
-    EPAISSEUR_BORDURE_FICHE: int = 7
-    EPAISSEUR_BORDURE_BOUTONS: int = 5
-
-    IMAGES: list[str] = [
-        "GUI/Images/Grille_Classique1.png",
-        "GUI/Images/Grille_Classique2.png",
-        "GUI/Images/Grille_Classique3.png",
-        "GUI/Images/Grille_Classique4.png",
-        "GUI/Images/Grille_Classique5.png",
-        "GUI/Images/Grille_Classique6.png",
-        "GUI/Images/Grille_Classique7.png",
-        "GUI/Images/Grille_Classique8.png",
-        "GUI/Images/Grille_Classique9.png",
-        "GUI/Images/Grille_Classique10.png",
-    ]
-    
-    Y_COORDS_SUDOKU: list[int] = [100, 240, 380, 520, 660]
-    
-    fiches_sudoku: list[dict[str, dict[str, list[int] | dict[str, int]] | dict[str, list[int] | int]]] = []
-    for i, image in enumerate(IMAGES):
-        x: int  = X_COORDS[i % 2]
-        y: int  = Y_COORDS_SUDOKU[i // 2]
-        fiche: dict[str, dict[str, list[int] | dict[str, int]] | dict[str, list[int] | int]] = \
-            creer_fiche_puzzle(
-                canvas=canvas_defilement,
-                coord=(x, y),
-                largeur=LARGEUR_FICHES,
-                hauteur=HAUTEUR_FICHES,
-                tag=TAG,
-                image=image,
-                couleur_fond=COULEURS_FICHES["couleur_fond"],
-                couleur_bordure=COULEURS_FICHES["couleur_bordure"], 
-                couleur_texte="#FFFFFF", 
-                epaisseur_bordure_fiche=EPAISSEUR_BORDURE_FICHE,
-                epaisseur_bordure_boutons=EPAISSEUR_BORDURE_BOUTONS,
-                style_police_boutons="Cooper Black"
-            )
-        fiches_sudoku.append(fiche)
-    
-    def recuperer_grille_json(type_grille, nom_grille):
-        with open('Puzzles/Groupe_de_puzzles.json', 'r') as f:
-            grilles = json.load(f)
-        grille_originale = grilles[type_grille][nom_grille]
-        progression = grilles[type_grille].get(nom_grille + "_progression")
-        return grille_originale, progression
-
-    def couleurs_fiche(fiche, groupe, nom):
-        """Passe la fiche en vert si le puzzle est résolu."""
-        with open('Puzzles/Groupe_de_puzzles.json') as f:
-            if not json.load(f)[groupe].get(nom + "_resolu"):
-                return COULEURS_FICHES
-        vert = {"couleur_fond": "#2E8B57", "couleur_bordure": "#57C485",
-                "couleur_fond_surv": "#256F46", "couleur_bordure_surv": "#3FA56C"}
-        for partie in (fiche["fiche"], fiche["bouton_charger"]):
-            canvas_defilement.itemconfig(partie["fond"], fill=vert["couleur_fond"], outline=vert["couleur_fond"])
-            for item in partie["bordure"]:
-                canvas_defilement.itemconfig(item, fill=vert["couleur_bordure"])
-        canvas_defilement.itemconfig(fiche["bouton_charger"]["texte"], text="Résolu ✓")
-        return vert
+    # une seule liste déroulante : puzzles d'origine puis grilles harmonieuses, présentés pareil
+    with open("Puzzles/Groupe_de_puzzles.json", encoding="utf-8") as f:
+        origine = json.load(f)
+    with open("Puzzles/motifs.json", encoding="utf-8") as f:
+        motifs = json.load(f)
+    parties = charger()["parties"]
+    normal = {"couleur_fond": "#555555", "couleur_bordure": "#666666",
+              "couleur_fond_surv": "#474747", "couleur_bordure_surv": "#393939"}
+    vert = {"couleur_fond": "#2E8B57", "couleur_bordure": "#57C485",
+            "couleur_fond_surv": "#256F46", "couleur_bordure_surv": "#3FA56C"}
 
     def ouvrir(groupe, nom):
-        orig, prog = recuperer_grille_json(groupe, nom)
         aller_grille_puzzle(canvas=canvas, type_grille=groupe, difficulte=None, nom_puzzle=nom,
                             tags_ou_ids_page_suppr=[TAG, TAG_RETOUR], widgets_page_suppr=[canvas_defilement],
-                            grille_par_defaut=orig, grille_progression=prog)
+                            grille_par_defaut=origine[groupe][nom],
+                            grille_progression=origine[groupe].get(nom + "_progression"))
 
+    def ouvrir_motif(cle):
+        from GUI.jeu import Jeu
+        d = motifs[cle]
+        supprimer_elements(canvas=canvas, tags_ou_ids=[TAG, TAG_RETOUR], widgets=[canvas_defilement])
+        Jeu(canvas, cle.split("|")[0], 2, partie=(d["depart"], d["sol"], dict(d["info"], motif=cle, puzzle=cle)),
+            progres=origine.get("Motifs", {}).get(cle + "_progression"))
 
+    sections = {m: [] for m in ("sudoku", "windoku", "diagonal", "consécutif", "chaos", "16x16")}
+    for mode, groupe in (("sudoku", "Classique"), ("windoku", "Windoku")):
+        for nom, grille in origine[groupe].items():
+            if not nom.endswith(("_progression", "_resolu", "_temps")):
+                temps = origine[groupe].get(nom + "_temps") if origine[groupe].get(nom + "_resolu") else None
+                sections[mode].append((grille, temps, origine[groupe].get(nom + "_resolu"),
+                                       lambda g=groupe, n=nom: ouvrir(g, n)))
+    for cle, d in motifs.items():
+        finis = [p["temps"] for p in parties if p.get("motif") == cle]
+        sections[cle.split("|")[0]].append((d["depart"], min(finis, default=None), bool(finis),
+                                            lambda c=cle: ouvrir_motif(c)))
 
-    for i, fiche in enumerate(fiches_sudoku):
-        bouton_charger_fond: int = fiche["bouton_charger"]["fond"]
-        bouton_charger_bordure: list[int] = fiche["bouton_charger"]["bordure"]
-        bouton_charger_texte: int = fiche["bouton_charger"]["texte"]
-        bouton_charger: list[int] = [bouton_charger_fond, *bouton_charger_bordure, bouton_charger_texte]
-        couleurs = couleurs_fiche(fiche, "Classique", f"Puzzle_Classique{i+1}")
-        survole_non_survole(
-            canvas=canvas_defilement,
-            tags_ou_ids=bouton_charger,
-            fond=[bouton_charger_fond],
-            bordure=bouton_charger_bordure,
-            couleurs=couleurs
-        )
-        for item in bouton_charger:
-            canvas_defilement.tag_bind(item, "<Button-1>", lambda e, i=i: ouvrir("Classique", f"Puzzle_Classique{i+1}"))
+    y = 30
+    for mode, fiches in sections.items():
+        canvas_defilement.create_text(20, y, anchor=tk.NW, text=f"{mode.capitalize()}:", fill=COULEUR_TEXT,
+                                      font=(POLICE, 28), tags=TAG)
+        y += 70
+        for i, (grille, temps, resolu, action) in enumerate(fiches):
+            x, haut = (20, 350)[i % 2], y + 140 * (i // 2)
+            fiche = creer_fiche_puzzle(canvas=canvas_defilement, coord=(x, haut), largeur=306, hauteur=120,
+                                       tag=TAG, image=grille, couleur_fond=normal["couleur_fond"],
+                                       couleur_bordure=normal["couleur_bordure"], couleur_texte="#ffffff",
+                                       epaisseur_bordure_fiche=7, epaisseur_bordure_boutons=5,
+                                       style_police_boutons="Cooper Black")
+            bouton = fiche["bouton_charger"]
+            items = [bouton["fond"], *bouton["bordure"], bouton["texte"]]
+            couleurs = vert if resolu else normal
+            if resolu:
+                for partie in (fiche["fiche"], bouton):
+                    canvas_defilement.itemconfig(partie["fond"], fill=vert["couleur_fond"], outline=vert["couleur_fond"])
+                    for item in partie["bordure"]:
+                        canvas_defilement.itemconfig(item, fill=vert["couleur_bordure"])
+                canvas_defilement.itemconfig(bouton["texte"], text="Résolu ✓")
+            if temps is not None:
+                canvas_defilement.create_text(x + 214, haut + 103, text=f"record {temps // 60:02d}:{temps % 60:02d}",
+                                              fill="#ffffff", font=("Century", 10), tags=TAG)
+            survole_non_survole(canvas=canvas_defilement, tags_ou_ids=items, fond=[bouton["fond"]],
+                                bordure=bouton["bordure"], couleurs=couleurs)
+            for item in items:
+                canvas_defilement.tag_bind(item, "<Button-1>", lambda e, a=action: a())
+        y += 140 * ((len(fiches) + 1) // 2) + 20
 
-    canvas_defilement.create_text(
-        (X_COORDS[0], 820),
-        anchor=tk.NW,
-        text="Windoku:",
-        fill=COULEUR_TEXT,
-        font=(POLICE, 28),
-        tags=TAG
-    )
-
-    IMAGES2: list[str] = [
-        "GUI/Images/Windoku1.png",
-        "GUI/Images/Windoku2.png",
-        "GUI/Images/Windoku3.png",
-        "GUI/Images/Windoku4.png",
-    ]
-
-    Y_COORDS_WINDOKU: list[int] = [885, 1025]
-
-    fiches_windoku: list[dict[str, dict[str, list[int] | dict[str, int]] | dict[str, list[int] | int]]] = []
-    for i, image in enumerate(IMAGES2):
-        x: int = X_COORDS[i % 2]
-        y: int = Y_COORDS_WINDOKU[i // 2]
-        fiche: dict[str, dict[str, list[int] | dict[str, int]] | dict[str, list[int] | int]] = \
-            creer_fiche_puzzle(
-                canvas=canvas_defilement,
-                coord=(x, y),
-                largeur=LARGEUR_FICHES,
-                hauteur=HAUTEUR_FICHES,
-                tag=TAG,
-                image=image,
-                couleur_fond=COULEURS_FICHES["couleur_fond"],
-                couleur_bordure=COULEURS_FICHES["couleur_bordure"],
-                couleur_texte="#ffffff", 
-                epaisseur_bordure_fiche=EPAISSEUR_BORDURE_FICHE,
-                epaisseur_bordure_boutons=EPAISSEUR_BORDURE_BOUTONS,
-                style_police_boutons="Cooper Black"
-            )
-        fiches_windoku.append(fiche)
-
-    for i, fiche in enumerate(fiches_windoku):
-        bouton_charger_fond: int = fiche["bouton_charger"]["fond"]
-        bouton_charger_bordure: list[int] = fiche["bouton_charger"]["bordure"]
-        bouton_charger_texte: int = fiche["bouton_charger"]["texte"]
-        bouton_charger: list[int] = [bouton_charger_fond, *bouton_charger_bordure, bouton_charger_texte]
-        couleurs = couleurs_fiche(fiche, "Windoku", f"puzzle_Win{i+1}")
-        survole_non_survole(
-            canvas=canvas_defilement,
-            tags_ou_ids=bouton_charger,
-            fond=[bouton_charger_fond],
-            bordure=bouton_charger_bordure,
-            couleurs=couleurs
-        )
-        for item in bouton_charger:
-            canvas_defilement.tag_bind(item, "<Button-1>", lambda e, i=i: ouvrir("Windoku", f"puzzle_Win{i+1}"))
-
-    region_objets: tuple[int, int, int, int] = canvas_defilement.bbox("all")
-    canvas_defilement.config(scrollregion=(0, 0, region_objets[2], region_objets[3] + 20))
+    canvas_defilement.config(scrollregion=(0, 0, 700, y), yscrollincrement=30)
+    canvas_defilement.bind("<MouseWheel>", lambda e: canvas_defilement.yview_scroll(-2 if e.delta > 0 else 2, "units"))
+    canvas_defilement.bind("<Button-4>", lambda e: canvas_defilement.yview_scroll(-2, "units"))
+    canvas_defilement.bind("<Button-5>", lambda e: canvas_defilement.yview_scroll(2, "units"))

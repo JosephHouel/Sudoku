@@ -3,6 +3,9 @@ import json, math, random, datetime, re
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
+from Grille.elo import maj_elo
+from Grille.historique import charger
+from GUI.presse_papiers import copier as copier_texte
 from GUI.animations import retour_menu
 from GUI.widgets import creer_clavier_numerique
 from GUI.boutons import Pastille
@@ -247,7 +250,7 @@ class Jeu(Multi):
         self.val = [int(v or 0) for l in depart for v in l]
         self.verr = set(map(int, sauv["cases_verrouillees"])) if sauv else {i for i, v in enumerate(self.val) if v}
         if progres:
-            self.val = [v if i in self.verr else int(progres[i // 9][i % 9]) for i, v in enumerate(self.val)]
+            self.val = [v if i in self.verr else int(progres[i // self.n][i % self.n]) for i, v in enumerate(self.val)]
         self.noires = set()
         if self.mode == "kakuro":
             self.noires = {r * 9 + c for r in range(9) for c in range(9) if isinstance(self.info["kakuro"][r][c], list)}
@@ -259,7 +262,9 @@ class Jeu(Multi):
             self.cv.itemconfig(self.message, text="Grille terminée !")
         if self.puzzle:  # on reprend le chrono et on sauvegarde aussi à la fermeture
             with open(PUZZLES) as f:
-                self.temps = json.load(f)[self.groupe()].get(self.puzzle + "_temps", self.temps)
+                sauve = json.load(f).get(self.groupe(), {})
+                self.temps = sauve.get(self.puzzle + "_temps", self.temps)
+                self.erreurs = sauve.get(self.puzzle + "_erreurs", 0)
         if self.record is not None:
             self.reponse()
         fenetre = self.cv.winfo_toplevel()
@@ -565,6 +570,7 @@ class Jeu(Multi):
             if self.vies <= 0:
                 self.fini = self.perdu = True
                 self.cv.itemconfig(self.message, text="Perdu !\nPlus de vies")
+                maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False)
                 self.enregistrer_temps()
 
     def activer_vies(self):
@@ -596,7 +602,8 @@ class Jeu(Multi):
 
     def limite(self):
         """Durée maximale du mode « Chrono max », selon la difficulté (en secondes)."""
-        return {1: 600, 2: 900, 3: 1200, 4: 1500}.get(self.dif, 900) * (2 if self.n == 16 else 1)
+        base = {1: 180, 2: 300, 3: 420, 4: 540}.get(self.dif, 300)  # pour une grille 9x9
+        return max(60, round(base * (self.n / 9) ** 2 / 15) * 15)
 
     def boutons_gauche(self):
         if self.duo:  # pas d'aide ni de sauvegarde en duo
@@ -660,6 +667,8 @@ class Jeu(Multi):
                  ("vies", "♥", self.basculer_vies, "Mode 3 vies"), ("chrono", "◷", self.basculer_chrono, "Chrono max"),
                  ("theme", "◐", self.changer_theme, "Thème"),
                  ("regles", "ℹ", self.regles, "Règles")]
+        if self.puzzle:  # pas de code à partager pour un puzzle
+            liste = [b for b in liste if b[0] != "code"]
         for k, (nom, symbole, action, info) in enumerate(liste):
             self.ic[nom] = rond(1256 - 48 * (len(liste) - k), symbole, action, info)
 
@@ -675,8 +684,8 @@ class Jeu(Multi):
     def copier_code(self):
         if self.graine is None:
             return self.dire("Cette grille n'a pas de code (puzzle, grille tapée ou ancienne sauvegarde).")
-        self.cv.clipboard_clear()
-        self.cv.clipboard_append(self.code())
+        if not copier_texte(self.cv, self.code()):
+            return self.dire(f"Copie impossible. Code de la grille : {self.code()}")
         self.dire(f"Code {self.code()} copié ! Envoie-le à un pote : il le tape dans « Partie personnalisée ».")
 
     def maj_icones(self):
@@ -713,6 +722,10 @@ class Jeu(Multi):
     def basculer_chrono(self):
         if not self.coups:
             self.limite_on.set(not self.limite_on.get())
+            self.debut_chrono = self.temps  # le compte à rebours part de l'activation
+            t = self.limite() if self.limite_on.get() else self.temps
+            self.cv.itemconfig(self.horloge, text=f"{t // 60:02d}:{t % 60:02d}")
+            self.cv.itemconfig(self.message, text=f"Chrono max : {t // 60:02d}:{t % 60:02d}" if self.limite_on.get() else "")
             self.maj_icones()
 
     def basculer_reponse(self):
@@ -874,10 +887,17 @@ class Jeu(Multi):
             if len(classement) > 1:
                 self.cv.after(200, lambda: self.dire("Duel " + self.code() + " : " + " · ".join(
                     f"{k + 1}. {nom} {t // 60:02d}:{t % 60:02d}" for k, (nom, t) in enumerate(classement[:4]))))
-        if not self.puzzle:
+        if not self.puzzle or self.info.get("motif"):
             battu = self.record is not None and self.temps < self.record
             nouveaux = enregistrer_partie(self.mode, self.dif, self.temps, self.erreurs, len(self.aides),
-                                          self.defi, serie, battu)
+                                          self.defi, serie, battu,
+                                          self.vies_on.get(), self.limite_on.get(), self.info.get("motif"))
+            deja = self.info.get("motif") and sum(x.get("motif") == self.info["motif"] for x in charger()["parties"]) > 1
+            if self.record is None and not deja:
+                e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n)
+                self.recap += f"\nElo {e} ({d:+d})"
+                if self.duo:
+                    self.duo.envoyer({"type": "elo", "elo": e})
             if nouveaux:
                 self.recap += f"\n★ {len(nouveaux)} succès débloqué(s)"
         if self.duo:
@@ -1023,21 +1043,24 @@ class Jeu(Multi):
             self.source = None
 
     def groupe(self):
+        if self.info.get("motif"):
+            return "Motifs"
         return "Windoku" if self.mode == "windoku" else "Classique"
 
     def progression(self, valeurs):
         with open(PUZZLES) as f:
             data = json.load(f)
         groupe = self.groupe()
-        data[groupe][self.puzzle + "_temps"] = self.temps
-        data[groupe][self.puzzle + "_progression"] = [valeurs[r * 9:r * 9 + 9] for r in range(9)]
+        data.setdefault(groupe, {})[self.puzzle + "_temps"] = self.temps
+        data[groupe][self.puzzle + "_erreurs"] = self.erreurs
+        data[groupe][self.puzzle + "_progression"] = [valeurs[r * self.n:(r + 1) * self.n] for r in range(self.n)]
         with open(PUZZLES, "w") as f:
             json.dump(data, f)
 
     def marquer_resolu(self):
         with open(PUZZLES) as f:
             data = json.load(f)
-        groupe = data[self.groupe()]
+        groupe = data.setdefault(self.groupe(), {})
         if not groupe.get(self.puzzle + "_resolu"):
             groupe[self.puzzle + "_resolu"] = True
             with open(PUZZLES, "w") as f:
@@ -1048,6 +1071,7 @@ class Jeu(Multi):
         def valider():
             self.val = [v if i in self.verr else 0 for i, v in enumerate(self.val)]
             self.aides, self.fini, self.perdu, self.temps = set(), False, False, 0
+            self.debut_chrono = 0
             self.notes, self.pile, self.refaire, self.erreurs, self.coups, self.vies = {}, [], [], 0, 0, 3
             self.options_figees(False)
             self.maj_icones()
@@ -1061,11 +1085,13 @@ class Jeu(Multi):
         if not self.cv.find_withtag(self.horloge):
             return
         limite = self.limite() if self.limite_on.get() else None
-        affiche = max(limite - self.temps, 0) if limite else self.temps
+        ecoule = self.temps - getattr(self, "debut_chrono", 0)
+        affiche = max(limite - ecoule, 0) if limite else self.temps
         self.cv.itemconfig(self.horloge, text=f"{affiche // 60:02d}:{affiche % 60:02d}")
-        if limite and self.temps >= limite and not self.fini:
+        if limite and ecoule >= limite and not self.fini:
             self.fini = self.perdu = True
             self.cv.itemconfig(self.message, text="Temps écoulé !")
+            maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False)
             self.enregistrer_temps()
             self.peindre()
         if not self.fini and not self.modal:
@@ -1085,6 +1111,6 @@ class Jeu(Multi):
             self.cv.winfo_toplevel().protocol("WM_DELETE_WINDOW", self.cv.winfo_toplevel().destroy)
         self.cv.unbind_all("<KeyPress>")
         retour_menu(canvas=self.cv, tags_ou_ids=[TAG, "clavier_num", *[f"jeu_bouton{i}" for i in range(4)]])
-        if self.puzzle:
+        if self.puzzle or self.info.get("motif"):
             from GUI.menu_puzzles import aller_puzzle
             aller_puzzle(self.cv)

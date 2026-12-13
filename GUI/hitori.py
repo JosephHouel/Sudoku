@@ -2,6 +2,8 @@ import datetime
 import random
 import tkinter as tk
 
+from Grille.elo import maj_elo
+from Grille.historique import charger
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
 from GUI.decorations import creer_cadre
@@ -31,6 +33,23 @@ def reliees(n, noires):
     return len(vus) == len(blanches)
 
 
+def isolees(n, noires):
+    """Cases blanches coupées du plus grand groupe blanc (interdit par les règles)."""
+    reste, groupes = set(range(n * n)) - set(noires), []
+    while reste:
+        groupe, pile = set(), [reste.pop()]
+        while pile:
+            i = pile.pop()
+            groupe.add(i)
+            for j in voisines(n, i):
+                if j in reste:
+                    reste.remove(j)
+                    pile.append(j)
+        groupes.append(groupe)
+    groupes.sort(key=len, reverse=True)
+    return set().union(*groupes[1:])
+
+
 def generer_hitori(n=6):
     """Carré latin mélangé, quelques cases noires dont le chiffre copie une case blanche de leur ligne/colonne.
     Renvoie (grille, cases noires de la solution)."""
@@ -54,7 +73,8 @@ def generer_hitori(n=6):
 class Hitori(Multi):
     TAG = TAG
 
-    def __init__(self, canvas, n=6, dif=None, sauv=None, duo=None, adversaires=None, mon_id=0, partie=None):
+    def __init__(self, canvas, n=6, dif=None, sauv=None, duo=None, adversaires=None, mon_id=0, partie=None, motif=None):
+        self.motif = motif or ((sauv or {}).get("extra") or {}).get("motif")
         cv = self.cv = canvas
         self.duo, self.mon_id = duo, mon_id
         self.adv = {k: {"nom": nom, "n": 0, "present": True, "temps": None} for k, nom in (adversaires or {}).items()}
@@ -159,10 +179,11 @@ class Hitori(Multi):
 
     def peindre(self):
         faux = self.fautes_vue() if self.verif else set()
+        seules = isolees(self.n, self.noires) if self.verif and not self.fini else set()
         for i, (r, s) in enumerate(zip(self.rects, self.textes)):
             noire = i in self.noires
-            self.cv.itemconfig(r, fill="#2b2b2b" if noire else "#bbebbb" if self.fini else "#ffffff",
-                               outline="#2ECC71" if i in self.aides else "#E05555" if noire and i in faux else "#000000",
+            self.cv.itemconfig(r, fill="#2b2b2b" if noire else "#bbebbb" if self.fini else "#F5B7B1" if i in seules else "#ffffff",
+                               outline="#2ECC71" if i in self.aides else "#E05555" if i in seules or noire and i in faux else "#000000",
                                width=4 if i in self.aides else 2)
             self.cv.itemconfig(s, fill="#777777" if noire else "#000000")
 
@@ -183,8 +204,9 @@ class Hitori(Multi):
             return
         self.pile.append(self.etat())
         self.refaire.clear()
+        avant = isolees(self.n, self.noires)
         self.noires ^= {i}
-        if i in self.noires and i in self.fautes_vue():
+        if i in self.noires and (i in self.fautes_vue() or isolees(self.n, self.noires) - avant):
             self.erreurs += 1
             mettre_a_jour_stats("erreur")
         self.apres_coup()
@@ -194,6 +216,10 @@ class Hitori(Multi):
             self.mon_n = len(self.noires & self.sol)
             self.duo.envoyer({"type": "prog", "n": self.mon_n})
             self.maj_tableau()
+        if self.verif and isolees(self.n, self.noires):
+            self.cv.itemconfig(self.message, text="Faute : des cases blanches sont isolées !")
+        elif "isolées" in self.cv.itemcget(self.message, "text"):
+            self.cv.itemconfig(self.message, text="")
         if not self.fautes() and reliees(self.n, self.noires):
             self.victoire()
         self.peindre()
@@ -305,7 +331,7 @@ class Hitori(Multi):
                     cases_verr_indices=[], indices_cases_aide=sorted(self.aides) if en_cours else [],
                     temps=self.temps, date=datetime.datetime.now().strftime("%d/%m/%Y - %Hh %Mmin %Ss"),
                     type_grille="hitori", statut=statut, difficulte=self.dif,
-                    extra={"sol": sorted(self.sol), "noires": sorted(self.noires) if en_cours else [],
+                    extra={"motif": self.motif, "sol": sorted(self.sol), "noires": sorted(self.noires) if en_cours else [],
                            "aides": sorted(self.aides) if en_cours else [],
                            "origine": self.origine if en_cours else None})
         if en_cours:
@@ -349,7 +375,13 @@ class Hitori(Multi):
         mettre_a_jour_stats("chronometrees")
         self.enregistrer_temps()
         nouveaux = enregistrer_partie("hitori", self.dif, t, self.erreurs, len(self.aides),
-                                      record=self.record is not None and t < self.record)
+                                      record=self.record is not None and t < self.record, motif=self.motif)
+        deja = self.motif and sum(x.get("motif") == self.motif for x in charger()["parties"]) > 1
+        if self.record is None and not deja:
+            e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), self.n)
+            self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {e} ({d:+d})")
+            if self.duo:
+                self.duo.envoyer({"type": "elo", "elo": e})
         self.oublier_en_cours()
         if self.record is None:
             self.enregistrer(f"Partie terminée n°{compter_parties_terminees() + 1}", "terminee")
