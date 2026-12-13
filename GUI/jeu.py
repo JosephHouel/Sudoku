@@ -1,9 +1,9 @@
 """Écran de jeu commun à toutes les variantes."""
-import json, math, random, datetime, re
+import json, math, random, datetime, re, hashlib
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
-from Grille.elo import maj_elo
+from Grille.elo import maj_elo, noter_progres
 from Grille.historique import charger
 from GUI.presse_papiers import copier as copier_texte
 from GUI.animations import retour_menu
@@ -11,7 +11,7 @@ from GUI.widgets import creer_clavier_numerique
 from GUI.boutons import Pastille
 from GUI.multi import Multi, rang_txt
 from GUI.decorations import creer_cadre
-from Grille.historique import enregistrer_partie
+from Grille.historique import enregistrer_partie, est_corrigee, marquer_corrigee
 from Grille.duels import enregistrer_duel
 from GUI import profils
 from Grille import sudoku, windoku, kenken, kakuro, sudoku_chaos
@@ -340,6 +340,41 @@ class Jeu(Multi):
                         faux |= {i, j}
         return faux
 
+    def cle_grille(self, mode=None, valeurs=None, verr=None, info=None):
+        """Identifiant d'une grille : mode, chiffres de départ et contraintes."""
+        valeurs = self.val if valeurs is None else valeurs
+        verr = self.verr if verr is None else verr
+        info = self.info if info is None else info
+        contenu = [mode or self.mode, len(valeurs), sorted((i, valeurs[i]) for i in verr),
+                   [info.get(k) for k in ("plan", "cages", "barres", "kakuro")]]
+        return hashlib.sha1(json.dumps(contenu, sort_keys=True).encode()).hexdigest()
+
+    def deja_faite(self):
+        """Cette grille a-t-elle déjà été terminée ?"""
+        if self.origine:
+            return True
+        cle, motif = self.cle_grille(), self.info.get("motif")
+        if any(x.get("grille") == cle or (motif and x.get("motif") == motif) for x in charger()["parties"]):
+            return True
+        # parties terminées avant que l'historique ne retienne les grilles
+        return any(s["statut"] == "terminee" and s["type"] != "hitori" and cle == self.cle_grille(
+            normaliser(s["type"]), [int(v or 0) for l in s["grille_actuelle"] for v in l],
+            set(map(int, s.get("cases_verrouillees") or [])), s.get("extra") or {})
+            for s in charger_sauvegardes())
+
+    def avancement(self):
+        """Part des cases à remplir qui sont justes (entre 0 et 1)."""
+        libres = [i for i in range(len(self.val)) if i not in self.verr and i not in self.noires]
+        faux = set() if self.sol else self.conflits()
+        justes = sum(1 for i in libres if self.val[i] and (
+            self.val[i] == self.sol[i // self.n][i % self.n] if self.sol else i not in faux))
+        return justes / len(libres) if libres else 0
+
+    def rater(self):
+        """Défaite en 3 vies ou au chrono max : perte d'Elo selon l'avancement."""
+        e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False, self.avancement())
+        self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {e} ({d:+d})")
+
     def resoudre(self):
         """Solution d'un puzzle classique ou windoku (pour le bouton Aide)."""
         v = [self.val[i] if i in self.verr else 0 for i in range(81)]
@@ -570,7 +605,7 @@ class Jeu(Multi):
             if self.vies <= 0:
                 self.fini = self.perdu = True
                 self.cv.itemconfig(self.message, text="Perdu !\nPlus de vies")
-                maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False)
+                self.rater()
                 self.enregistrer_temps()
 
     def activer_vies(self):
@@ -731,6 +766,8 @@ class Jeu(Multi):
     def basculer_reponse(self):
         self.cv.config(cursor="")
         self.voir.set(not self.voir.get())
+        if self.voir.get():
+            marquer_corrigee(self.cle_grille())
         self.reponse()
 
     def pal(self):
@@ -888,16 +925,18 @@ class Jeu(Multi):
                 self.cv.after(200, lambda: self.dire("Duel " + self.code() + " : " + " · ".join(
                     f"{k + 1}. {nom} {t // 60:02d}:{t % 60:02d}" for k, (nom, t) in enumerate(classement[:4]))))
         if not self.puzzle or self.info.get("motif"):
-            battu = self.record is not None and self.temps < self.record
+            cle, refaite = self.cle_grille(), self.deja_faite()
+            battu = self.record is not None and self.temps < self.record and not est_corrigee(cle)
             nouveaux = enregistrer_partie(self.mode, self.dif, self.temps, self.erreurs, len(self.aides),
                                           self.defi, serie, battu,
-                                          self.vies_on.get(), self.limite_on.get(), self.info.get("motif"))
-            deja = self.info.get("motif") and sum(x.get("motif") == self.info["motif"] for x in charger()["parties"]) > 1
-            if self.record is None and not deja:
+                                          self.vies_on.get(), self.limite_on.get(), self.info.get("motif"),
+                                          cle, refaite)
+            if not refaite:
                 e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n)
                 self.recap += f"\nElo {e} ({d:+d})"
                 if self.duo:
                     self.duo.envoyer({"type": "elo", "elo": e})
+            noter_progres()
             if nouveaux:
                 self.recap += f"\n★ {len(nouveaux)} succès débloqué(s)"
         if self.duo:
@@ -924,7 +963,8 @@ class Jeu(Multi):
         elif self.temps < self.record:
             self.record = self.temps
             maj_record(date=self.origine, temps=self.temps)
-            self.cv.itemconfig(self.message, text="Nouveau record !\n" + self.recap)
+            note = "\n(sans Recordman : correction déjà ouverte)" if est_corrigee(self.cle_grille()) else ""
+            self.cv.itemconfig(self.message, text="Nouveau record !\n" + self.recap + note)
             self.reponse()
             self.cv.after(10, self.clignoter)
 
@@ -984,7 +1024,7 @@ class Jeu(Multi):
         self.sol = self.sol or self.resoudre()
         self.cv.delete("reponse")
         if not hasattr(self, "voir"):
-            self.voir = Bascule(True)
+            self.voir = Bascule(False)
         self.cv.coords(self.message, 160, 56)
         self.cv.create_text(1130, 68, text=f"Meilleur temps : {self.record // 60:02d}:{self.record % 60:02d}",
                             fill=self.pal()["texte"], font=("Century", 15, "bold"), tags=(TAG, "reponse"))
@@ -1091,7 +1131,7 @@ class Jeu(Multi):
         if limite and ecoule >= limite and not self.fini:
             self.fini = self.perdu = True
             self.cv.itemconfig(self.message, text="Temps écoulé !")
-            maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False)
+            self.rater()
             self.enregistrer_temps()
             self.peindre()
         if not self.fini and not self.modal:

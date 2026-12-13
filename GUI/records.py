@@ -8,9 +8,7 @@ from Grille.historique import charger, MODES, SUCCES, CATEGORIES
 from Grille.elo import elo, niveau
 from GUI.boutons import Pastille
 from GUI.succes import aller_succes
-
-DIFFICULTES = {1: "facile", 2: "moyen", 3: "difficile", 4: "très difficile"}
-
+from GUI.graphes import graphe_elo, graphe_progres
 
 def temps_txt(t):
     return f"{t // 60:02d}:{t % 60:02d}"
@@ -29,17 +27,18 @@ def aller_records(canvas: tk.Canvas) -> None:
                     rayon_coins=20, tag=TAG)
     titre = lambda x, texte: canvas.create_text(x, 140, text=texte, fill=BLANC, font=(POLICE, 20, "bold"),
                                                 anchor=tk.W, tags=TAG)
-    # meilleurs temps par mode
+    # meilleurs temps : une ligne par mode, une colonne par difficulté
     titre(60, "Meilleurs temps")
+    colonnes = {1: (205, "Facile"), 2: (260, "Moyen"), 3: (318, "Diff."), 4: (378, "T. diff.")}
+    for x, nom in colonnes.values():
+        canvas.create_text(x, 178, text=nom, fill="#BBBBBB", font=(POLICE, 11, "bold"), tags=TAG)
     for i, mode in enumerate(MODES):
-        pris = [p for p in h["parties"] if p["mode"] == mode]
-        meilleur = min(pris, key=lambda p: p["temps"]) if pris else None
-        canvas.create_text(60, 185 + 40 * i, text=mode.capitalize(), fill=BLANC, font=(POLICE, 15),
-                           anchor=tk.W, tags=TAG)
-        canvas.create_text(400, 185 + 40 * i, anchor=tk.E, fill=BLANC if meilleur else "#8a8a8a",
-                           font=(POLICE, 15), tags=TAG,
-                           text=f"{temps_txt(meilleur['temps'])} ({DIFFICULTES.get(meilleur['dif'], '-')})"
-                           if meilleur else "-")
+        y = 212 + 38 * i
+        canvas.create_text(58, y, text=mode.capitalize(), fill=BLANC, font=(POLICE, 14), anchor=tk.W, tags=TAG)
+        for dif, (x, _) in colonnes.items():
+            temps = [p["temps"] for p in h["parties"] if p["mode"] == mode and p["dif"] == dif]
+            canvas.create_text(x, y, text=temps_txt(min(temps)) if temps else "-",
+                               fill=BLANC if temps else "#8a8a8a", font=(POLICE, 12), tags=TAG)
     # succès : avancement par catégorie, détail sur une page déroulante
     titre(460, f"Succès ({sum(k in h['succes'] for k in SUCCES)}/{len(SUCCES)})")
     for i, cat in enumerate(CATEGORIES):
@@ -72,12 +71,18 @@ def aller_records(canvas: tk.Canvas) -> None:
         canvas.create_text(1050, 300, text="Aucune partie\nterminée pour l'instant", fill="#8a8a8a",
                            font=(POLICE, 14), justify=tk.CENTER, tags=TAG)
     pct, rang, teinte = niveau()
-    canvas.create_text(40, 532, text=f"{rang} · {pct} %", anchor=tk.W, fill=teinte,
-                       font=(POLICE, 17, "bold"), tags=TAG)
-    canvas.create_rectangle(250, 524, 1090, 540, fill="#2b2b2b", outline="", tags=TAG)
+    canvas.create_text(40, 532, text=f"{rang} · {pct:.1f} %".replace(".", ","), anchor=tk.W, fill=teinte,
+                       font=(POLICE, 17, "bold"), tags=(TAG, "lien_progres"))
+    canvas.create_rectangle(250, 524, 1090, 540, fill="#2b2b2b", outline="", tags=(TAG, "lien_progres"))
     if pct:
-        canvas.create_rectangle(250, 524, 250 + 840 * pct // 100, 540, fill=teinte, outline="", tags=TAG)
-    canvas.create_text(1240, 532, text=f"Elo {elo()}", anchor=tk.E, fill=BLANC, font=(POLICE, 17, "bold"), tags=TAG)
+        canvas.create_rectangle(250, 524, 250 + 840 * pct / 100, 540, fill=teinte, outline="",
+                                tags=(TAG, "lien_progres"))
+    canvas.create_text(1240, 532, text=f"Elo {elo()}", anchor=tk.E, fill=BLANC, font=(POLICE, 17, "bold"),
+                       tags=(TAG, "lien_elo"))
+    for lien, ouvrir in (("lien_elo", graphe_elo), ("lien_progres", graphe_progres)):
+        canvas.tag_bind(lien, "<Button-1>", lambda e, f=ouvrir: f(canvas))
+        canvas.tag_bind(lien, "<Enter>", lambda e: canvas.config(cursor="hand2"))
+        canvas.tag_bind(lien, "<Leave>", lambda e: canvas.config(cursor=""))
     # retour
     couleurs = {"couleur_fond": "#939393", "couleur_bordure": "#ADADAD",
                 "couleur_fond_surv": "#636363", "couleur_bordure_surv": "#454545"}

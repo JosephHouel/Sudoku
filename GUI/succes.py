@@ -2,7 +2,7 @@
 import tkinter as tk
 
 from GUI.boutons import Pastille
-from Grille.historique import charger, SUCCES, CATEGORIES, NOMS_RANGS
+from Grille.historique import charger, comptees, SUCCES, CATEGORIES, NOMS_RANGS
 
 TEINTES = ("#CD7F32", "#C7CDD4", "#F1C40F", "#C77DFF")  # bronze, argent, or, légende
 FOND = "#373737"
@@ -28,7 +28,7 @@ def aller_succes(canvas: tk.Canvas, retour) -> None:
         for i, (cle, (_, nom, desc, rang, but, mesure)) in enumerate(liste):
             x, haut = 10 + 545 * (i % 2), y + 98 * (i // 2)
             ok, teinte = cle in h["succes"], TEINTES[rang]
-            valeur = but if ok else min(mesure(h["parties"]), but)
+            valeur = but if ok else min(mesure(comptees(h["parties"], cle)), but)
             vue.create_rectangle(x, haut, x + 530, haut + 88, fill="#4a4a4a" if ok else "#3f3f3f",
                                  outline=teinte if ok else "#555555", width=2)
             vue.create_oval(x + 14, haut + 18, x + 66, haut + 70, fill=teinte if ok else FOND,

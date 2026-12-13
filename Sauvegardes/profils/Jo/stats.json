@@ -1,0 +1,13 @@
+{
+    "termine": 5,
+    "facile": 4,
+    "moyen": 1,
+    "difficile": 0,
+    "tres_difficile": 0,
+    "erreur": 2,
+    "aide": 0,
+    "puzzle": 0,
+    "temps_total": 333,
+    "temps_termine": 100,
+    "chronometrees": 5
+}

@@ -71,7 +71,7 @@ SUCCES = {
                modes_faits(tres_dur)),
     "defi": ("Régularité", "Défi relevé", "Réussir un défi du jour", 0, 1, nb(lambda x: x.get("defi"))),
     "serie3": ("Régularité", "Régulier", "3 défis du jour de suite", 1, 3, serie),
-    "record": ("Régularité", "Recordman", "Battre son meilleur temps", 1, 1, nb(lambda x: x.get("record"))),
+    "record": ("Régularité", "Recordman", "Battre son meilleur temps (hors Hitori)", 1, 1, nb(lambda x: x.get("record") and x["mode"] != "hitori")),
     "serie7": ("Régularité", "Semaine parfaite", "7 défis du jour de suite", 2, 7, serie),
     "serie100": ("Régularité", "Inarrêtable", "100 défis du jour de suite", 3, 100, serie),
 }
@@ -96,14 +96,33 @@ def charger():
         return {"parties": [], "succes": []}
 
 
+def comptees(parties, cle=None):
+    """Parties qui comptent pour un succès : une grille refaite ne sert qu'à « Recordman »."""
+    return parties if cle == "record" else [x for x in parties if not x.get("refaite")]
+
+
+def est_corrigee(grille):
+    return grille in charger().get("corrigees", [])
+
+
+def marquer_corrigee(grille):
+    """Retient que la correction de cette grille a été ouverte."""
+    h = charger()
+    if grille not in h.get("corrigees", []):
+        h["corrigees"] = h.get("corrigees", []) + [grille]
+        with open(FICHIER, "w", encoding="utf-8") as f:
+            json.dump(h, f)
+
+
 def enregistrer_partie(mode, dif, temps, erreurs, aides, defi=False, serie=0, record=False,
-                       vies=False, chrono=False, motif=None):
+                       vies=False, chrono=False, motif=None, grille=None, refaite=False):
     """Ajoute la partie à l'historique et renvoie les succès nouvellement débloqués."""
     h = charger()
     h["parties"] = (h["parties"] + [{"mode": mode, "dif": dif, "temps": temps, "erreurs": erreurs,
                                      "aides": aides, "defi": defi, "serie": serie, "record": record,
-                                     "vies": vies, "chrono": chrono, "motif": motif}])[-5000:]
-    gagnes = {k: v[5](h["parties"]) >= v[4] for k, v in SUCCES.items()}
+                                     "vies": vies, "chrono": chrono, "motif": motif,
+                                     "grille": grille, "refaite": refaite}])[-5000:]
+    gagnes = {k: v[5](comptees(h["parties"], k)) >= v[4] for k, v in SUCCES.items()}
     nouveaux = [k for k, v in gagnes.items() if v and k not in h["succes"]]
     h["succes"] += nouveaux
     with open(FICHIER, "w", encoding="utf-8") as f:

@@ -1,8 +1,10 @@
 import datetime
 import random
+import hashlib
+import json
 import tkinter as tk
 
-from Grille.elo import maj_elo
+from Grille.elo import maj_elo, noter_progres
 from Grille.historique import charger
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
@@ -356,6 +358,22 @@ class Hitori(Multi):
             mettre_a_jour_stats("temps_total", quantite=self.joue)
             self.joue = 0
 
+    def cle_grille(self, valeurs=None):
+        """Identifiant d'une grille de Hitori : ses chiffres."""
+        return hashlib.sha1(json.dumps(["hitori", self.val if valeurs is None else valeurs]).encode()).hexdigest()
+
+    def deja_faite(self):
+        """Cette grille a-t-elle déjà été terminée ?"""
+        if self.origine:
+            return True
+        cle = self.cle_grille()
+        if any(x.get("grille") == cle or (self.motif and x.get("motif") == self.motif) for x in charger()["parties"]):
+            return True
+        # parties terminées avant que l'historique ne retienne les grilles
+        return any(s["statut"] == "terminee" and s["type"] == "hitori"
+                   and cle == self.cle_grille([v for ligne in s["grille_actuelle"] for v in ligne])
+                   for s in charger_sauvegardes())
+
     def victoire(self):
         self.fini = True
         t = self.temps
@@ -374,14 +392,16 @@ class Hitori(Multi):
         mettre_a_jour_stats("temps_termine", quantite=t)
         mettre_a_jour_stats("chronometrees")
         self.enregistrer_temps()
+        cle, refaite = self.cle_grille(), self.deja_faite()
+        # pas de Recordman au Hitori : trop facile
         nouveaux = enregistrer_partie("hitori", self.dif, t, self.erreurs, len(self.aides),
-                                      record=self.record is not None and t < self.record, motif=self.motif)
-        deja = self.motif and sum(x.get("motif") == self.motif for x in charger()["parties"]) > 1
-        if self.record is None and not deja:
+                                      motif=self.motif, grille=cle, refaite=refaite)
+        if not refaite:
             e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), self.n)
             self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {e} ({d:+d})")
             if self.duo:
                 self.duo.envoyer({"type": "elo", "elo": e})
+        noter_progres()
         self.oublier_en_cours()
         if self.record is None:
             self.enregistrer(f"Partie terminée n°{compter_parties_terminees() + 1}", "terminee")
