@@ -5,6 +5,7 @@ import tkinter as tk
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
 from GUI.decorations import creer_cadre
+from GUI.multi import Multi, rang_txt
 from Grille.historique import enregistrer_partie
 from Grille.sauvegarde import (sauvegarder, charger_sauvegardes, maj_record, supprimer_sauvegardes,
                                compter_parties_terminees, mettre_a_jour_stats)
@@ -50,9 +51,14 @@ def generer_hitori(n=6):
     return g, noires
 
 
-class Hitori:
-    def __init__(self, canvas, n=6, dif=None, sauv=None):
+class Hitori(Multi):
+    TAG = TAG
+
+    def __init__(self, canvas, n=6, dif=None, sauv=None, duo=None, adversaires=None, mon_id=0, partie=None):
         cv = self.cv = canvas
+        self.duo, self.mon_id = duo, mon_id
+        self.adv = {k: {"nom": nom, "n": 0, "present": True, "temps": None} for k, nom in (adversaires or {}).items()}
+        self.mon_temps, self.mon_n, self.final_montre, self.signature = None, 0, False, None
         self.dif, self.record, self.origine, self.source = dif, None, None, None
         self.noires, self.aides, self.pile, self.refaire = set(), set(), [], []
         self.fini, self.temps, self.erreurs, self.joue, self.modal, self.verif = False, 0, 0, 0, None, True
@@ -66,6 +72,9 @@ class Hitori:
             else:
                 self.source, self.origine = sauv["date"], ex.get("origine")
                 self.noires, self.aides, self.temps = set(ex.get("noires", [])), set(ex.get("aides", [])), sauv.get("temps", 0)
+        elif partie:  # grille reçue de l'hôte (jeu en ligne)
+            self.n, self.sol = len(partie[0]), set(partie[1])
+            self.val = [v for ligne in partie[0] for v in ligne]
         else:
             self.n = n
             g, self.sol = generer_hitori(n)
@@ -74,6 +83,7 @@ class Hitori:
             self.record = next((s["temps"] for s in charger_sauvegardes()
                                 if s["date"] == self.origine and s["statut"] == "terminee"), None)
         n = self.n
+        self.total = len(self.sol)
         t = self.t = 80 if n <= 6 else 68
         x0, y0 = (1280 - n * t) // 2, (720 - n * t) // 2
         self.rects, self.textes = [], []
@@ -87,13 +97,14 @@ class Hitori:
             self.textes.append(s)
         self.horloge = cv.create_text(640, 24, font=("Century", 20), tags=TAG)
         self.message = cv.create_text(1140, 80, anchor=tk.N, font=("Bell MT", 14, "bold"), width=240, tags=TAG)
-        cv.create_text(640, 672, text=REGLE, width=900, font=("Century", 12), tags=TAG)
+        cv.create_text(620 if self.duo else 640, 672, text=REGLE, width=700 if self.duo else 900, font=("Century", 12), tags=TAG)
         if self.record is not None:
             cv.create_text(1130, 70, text=f"Meilleur temps : {self.record // 60:02d}:{self.record % 60:02d}",
                            font=("Century", 15, "bold"), tags=TAG)
-        for k, (nom, action) in enumerate((("Aide", self.aide), ("Sauvegarder", self.sauver),
-                                            ("Recommencer", self.recommencer), ("Retour", self.retour))):
-            Pastille(cv, (160, 173 + 125 * k), 200, 76, nom, lambda f=action: self.modal or f(),
+        boutons = [("Abandonner", self.retour)] if self.duo else [
+            ("Aide", self.aide), ("Sauvegarder", self.sauver), ("Recommencer", self.recommencer), ("Retour", self.retour)]
+        for k, (nom, action) in enumerate(boutons):
+            Pastille(cv, (160, int(360 + 125 * (k - (len(boutons) - 1) / 2))), 200, 76, nom, lambda f=action: self.modal or f(),
                      police=("Cooper Black", 16), tags=(TAG,), epaisseur=2)
         agir = lambda f: (lambda: None if self.modal else f())
         def rond(x, symbole, action, info, **kw):
@@ -113,8 +124,15 @@ class Hitori:
         cv.bind_all("<KeyPress>", self.touche)
         fenetre = cv.winfo_toplevel()
         fenetre.protocol("WM_DELETE_WINDOW", lambda: (self.quitter(), fenetre.destroy()))
+        if self.duo:
+            self.maj_tableau()
+            self.creer_chat()
+            self.ecouter()
         self.peindre()
         self.chrono()
+
+    def pal(self):
+        return {"case": "#ffffff", "verr": "#F0F0F0", "texte": "#000000", "trait": "#000000", "fond": self.cv["bg"]}
 
     # ---------- règles ----------
     def fautes(self):
@@ -160,6 +178,7 @@ class Hitori:
         self.apres_coup()
 
     def cliquer(self, i):
+        self.cv.focus_set()  # reprend le clavier si on écrivait dans le chat
         if self.fini or self.modal or i in self.aides:
             return
         self.pile.append(self.etat())
@@ -171,13 +190,17 @@ class Hitori:
         self.apres_coup()
 
     def apres_coup(self):
+        if self.duo:
+            self.mon_n = len(self.noires & self.sol)
+            self.duo.envoyer({"type": "prog", "n": self.mon_n})
+            self.maj_tableau()
         if not self.fautes() and reliees(self.n, self.noires):
             self.victoire()
         self.peindre()
 
     def aide(self):
         """Corrige une case : d'abord une case noircie à tort, sinon une case noire de la solution."""
-        if self.fini:
+        if self.fini or self.duo:  # pas d'aide en duo
             return
         mauvaises = [i for i in self.noires - self.sol if i not in self.aides]
         manquantes = [i for i in self.sol - self.noires if i not in self.aides]
@@ -199,6 +222,8 @@ class Hitori:
         self.peindre()
 
     def touche(self, e):
+        if e.widget is getattr(self, "chat_entree", None):  # on écrit dans le chat
+            return
         k, ctrl = e.keysym.lower(), e.state & 4
         if self.modal:
             if e.keysym in ("Return", "Escape"):
@@ -240,6 +265,8 @@ class Hitori:
                      police=("Cooper Black", 16), tags=("pastille_fenetre",), epaisseur=2)
 
     def pause(self):
+        if self.duo:
+            return
         if self.modal and getattr(self, "en_pause", False):
             self.modal(False)
         elif not self.fini and not self.modal:
@@ -306,8 +333,16 @@ class Hitori:
     def victoire(self):
         self.fini = True
         t = self.temps
-        self.cv.itemconfig(self.message, text=f"Grille terminée !\n{t // 60:02d}:{t % 60:02d} · {self.erreurs} erreur(s) · "
-                                              f"{len(self.aides)} aide(s)")
+        recap = f"Grille terminée !\n{t // 60:02d}:{t % 60:02d} · {self.erreurs} erreur(s) · {len(self.aides)} aide(s)"
+        if self.duo:
+            self.mon_temps, self.mon_n = t, self.total
+            self.duo.envoyer({"type": "fini", "temps": t})
+            self.maj_tableau()
+            k = [l["moi"] for l in self.lignes()[0]].index(True)
+            recap = ("Tu gagnes le duo !" if k == 0 else f"Tu termines {rang_txt(k)} !") + "\n" + recap
+            if self.duo.role == "hote" and any(a["temps"] is None and a["present"] for a in self.adv.values()):
+                recap += "\nReste connecté : le classement se complète chez tout le monde."
+        self.cv.itemconfig(self.message, text=recap)
         niveau = {1: "facile", 2: "moyen", 3: "difficile", 4: "tres_difficile"}.get(self.dif)
         mettre_a_jour_stats("termine", niveau)
         mettre_a_jour_stats("temps_termine", quantite=t)
@@ -325,6 +360,8 @@ class Hitori:
             self.clignoter()
         if nouveaux:
             self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\n★ {len(nouveaux)} succès débloqué(s)")
+        if self.duo:
+            self.verifier_fin()
 
     def clignoter(self, etape=0):
         """Jaune clignotant à 1 Hz pendant 4 s quand le record est battu."""
@@ -347,9 +384,15 @@ class Hitori:
         self.cv.after(1000, self.chrono)
 
     def quitter(self):
+        if self.duo:
+            self.duo.fermer()
         self.enregistrer_temps()
 
     def retour(self):
+        if getattr(self, "chat_entree", None):
+            self.chat_entree.destroy()
+        if self.duo:
+            self.duo.envoyer({"type": "abandon"})
         self.quitter()
         self.cv.unbind_all("<KeyPress>")
         fenetre = self.cv.winfo_toplevel()

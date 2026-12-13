@@ -5,10 +5,11 @@ from GUI import profils
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
 from GUI.fenetre import LARGEUR_PIXEL_FENETRE, HAUTEUR_PIXEL_FENETRE
+from GUI.hitori import Hitori, generer_hitori
 from GUI.jeu import Jeu, generer
 from Grille.reseau import Liaison, ip_locale, PORT
 
-MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16"]
+MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "hitori"]
 DIFS = {1: "Facile", 2: "Moyen", 3: "Difficile", 4: "Très difficile"}
 TAG = "duo"
 
@@ -38,7 +39,7 @@ class PageDuo:
         cv.create_text(640, 415, width=1050, fill="#BBBBBB", font=("Century", 11), justify=tk.CENTER, tags=TAG,
                        text=(f"Tous les joueurs doivent être sur le même réseau (même Wi-Fi). L'hôte crée la salle, "
                              f"les autres tapent son adresse (port {PORT}). Jusqu'à 5 amis peuvent le rejoindre, "
-                             "puis l'hôte lance la partie."))
+                             "puis l'hôte lance la partie. Le classement se remplit au fur et à mesure des arrivées."))
         self.liste = cv.create_text(640, 495, width=1050, fill="#ffffff", font=("Century", 14, "bold"),
                                     justify=tk.CENTER, tags=TAG)
         self.statut = cv.create_text(640, 565, width=1050, fill="#F1C40F", font=("Century", 13, "bold"),
@@ -125,7 +126,11 @@ class PageDuo:
         liaison.arreter_accepter()
         joueurs = {0: self.nom, **dict(liaison.noms)}
         mode, graine = MODES[self.mode_i], random.randrange(10 ** 5)
-        depart, sol, info = generer(mode, self.dif, graine)
+        if mode == "hitori":  # la taille de la grille dépend de la difficulté
+            depart, noires = generer_hitori({1: 5, 2: 6, 3: 7, 4: 8}[self.dif])
+            sol, info = sorted(noires), {}
+        else:
+            depart, sol, info = generer(mode, self.dif, graine)
         liaison.envoyer({"type": "start", "mode": mode, "dif": self.dif, "graine": graine, "depart": depart,
                          "sol": sol, "info": info, "joueurs": joueurs})
         self.lancer(mode, self.dif, graine, (depart, sol, info), {k: v for k, v in joueurs.items() if k != 0}, 0)
@@ -134,7 +139,10 @@ class PageDuo:
         self.entree.destroy()
         self.cv.delete(TAG, "pastille", "infobulle")
         self.cv.config(cursor="")
-        Jeu(self.cv, mode, dif, graine=graine, duo=self.liaison, adversaires=adversaires, mon_id=mon_id, partie=partie)
+        if mode == "hitori":
+            Hitori(self.cv, len(partie[0]), dif, duo=self.liaison, adversaires=adversaires, mon_id=mon_id, partie=partie)
+        else:
+            Jeu(self.cv, mode, dif, graine=graine, duo=self.liaison, adversaires=adversaires, mon_id=mon_id, partie=partie)
 
     def retour(self):
         if self.liaison:

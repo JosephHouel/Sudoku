@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 from GUI.animations import retour_menu
 from GUI.widgets import creer_clavier_numerique
 from GUI.boutons import Pastille
+from GUI.multi import Multi, rang_txt
 from GUI.decorations import creer_cadre
 from Grille.historique import enregistrer_partie
 from Grille.duels import enregistrer_duel
@@ -204,14 +205,17 @@ def _generer(mode, dif):
         depart[r][c] = sol[r][c]
     return depart, sol, {"kakuro": final}
 
-class Jeu:
+class Jeu(Multi):
+    TAG = "jeu"
+
     def __init__(self, canvas, mode, dif=None, sauv=None, puzzle=None, depart=None, progres=None,
                  graine=None, defi=False, saisie=False, duo=None, adversaires=None, mon_id=0, partie=None):
         self.cv, self.mode, self.dif, self.puzzle = canvas, normaliser(mode), dif, puzzle
         self.temps, self.fini, self.choix, self.modal = 0, False, None, None
         self.fond0, self.reglages, self.saisie = canvas["bg"], lire_reglages(), saisie
         self.duo, self.mon_id = duo, mon_id
-        self.adv = {k: {"nom": nom, "n": 0, "present": True} for k, nom in (adversaires or {}).items()}
+        self.adv = {k: {"nom": nom, "n": 0, "present": True, "temps": None} for k, nom in (adversaires or {}).items()}
+        self.mon_temps, self.mon_n, self.final_montre, self.signature = None, 0, False, None
         self.theme = self.reglages.get("theme") if self.reglages.get("theme") in THEMES else "clair"
         self.perdu, self.erreurs, self.coups, self.vies = False, 0, 0, 3
         self.pile, self.refaire, self.notes = [], [], {}
@@ -265,8 +269,7 @@ class Jeu:
             self.cv.itemconfig(self.message, text="Tape ta grille puis clique sur Valider")
         if self.duo:
             self.total = sum(1 for i in range(len(self.val)) if i not in self.verr and i not in self.noires)
-            self.cv.create_text(640, 42, tags=(TAG, "adv"), font=("Century", 12), fill=self.pal()["texte"],
-                                text=self.texte_adv())
+            self.maj_tableau()
             self.creer_chat()
             self.ecouter()
         self.chrono()
@@ -642,13 +645,6 @@ class Jeu:
             if bouton:
                 bouton["bouton"].config(state="disabled" if self.val.count(d) >= self.n else "normal")
 
-    def dire(self, texte):
-        """Petit texte d'aide au-dessus de la grille, qui s'efface tout seul."""
-        self.cv.delete("indice")
-        self.cv.create_text(640, 40, text=texte, width=900, font=("Century", 12), fill=self.pal()["texte"],
-                            tags=(TAG, "indice"))
-        self.cv.after(9000, lambda: self.cv.delete("indice"))
-
     def icones(self):
         """Petits boutons ronds : annuler / rétablir en haut à gauche, les autres en haut à droite."""
         cv = self.cv
@@ -852,79 +848,11 @@ class Jeu:
         if 0 < v <= self.n:
             self.ecrire(v)
 
-    def creer_chat(self):
-        """Discussion avec l'adversaire, en bas à droite."""
-        cv, T = self.cv, self.pal()
-        self.chat, self.chat_entree = [], tk.Entry(cv, font=("Century", 11), relief="flat", highlightthickness=2,
-                                                   highlightbackground="#939393", highlightcolor="#5C8DBD")
-        cv.create_rectangle(975, 560, 1265, 714, fill=T["case"], outline=T["trait"], width=2, tags=(TAG, "chat"))
-        self.chat_texte = cv.create_text(982, 565, anchor=tk.NW, width=276, font=("Century", 10), fill=T["texte"],
-                                         text="Chat : écris à ton adversaire", tags=(TAG, "chat"))
-        cv.create_window(1085, 697, window=self.chat_entree, width=185, height=26, tags=(TAG, "chat"))
-        self.chat_entree.bind("<Return>", lambda e: self.envoyer_chat())
-        Pastille(cv, (1238, 697), 48, 26, "OK", self.envoyer_chat, style="bleu", police=("Century", 10, "bold"),
-                 info="Envoyer (Entrée)", tags=(TAG, "chat"), epaisseur=2)
-
-    def message_chat(self, ligne):
-        """Ajoute une ligne et n'affiche que les plus récentes qui tiennent dans le cadre."""
-        self.chat.append(ligne)
-        gardes, lignes = [], 0
-        for l in reversed(self.chat):
-            lignes += 1 + len(l) // 38
-            if lignes > 7:
-                break
-            gardes.insert(0, l)
-        self.cv.itemconfig(self.chat_texte, text="\n".join(gardes))
-
-    def envoyer_chat(self):
-        texte = self.chat_entree.get().strip()[:120]
-        if not texte:
-            return
-        if not self.duo or not any(x["present"] for x in self.adv.values()):
-            return self.message_chat("(plus personne en face)")
-        self.duo.envoyer({"type": "chat", "texte": texte})
-        self.message_chat(f"Moi : {texte}")
-        self.chat_entree.delete(0, tk.END)
-
-    def texte_adv(self):
-        court = len(self.adv) > 3  # beaucoup de joueurs : noms raccourcis pour tenir sur une ligne
-        return " · ".join(f"{a['nom'][:7] if court else a['nom']} {a['n']}/{self.total}" + ("" if a["present"] else " (parti)")
-                          for a in self.adv.values())
-
-    def ecouter(self):
-        """Messages des autres joueurs : leur progression, leur chat, leur victoire ou leur départ."""
-        if not self.duo or not self.cv.find_withtag(self.horloge):
-            return
-        for m in self.duo.recevoir():
-            genre, a = m.get("type"), self.adv.get(m.get("de", 0))
-            if a is None:
-                continue
-            if genre == "chat":
-                self.message_chat(f"{a['nom']} : {str(m.get('texte', ''))[:120]}")
-            elif genre == "prog":
-                a["n"] = m["n"]
-            elif genre == "fini" and not self.fini:
-                self.fini = self.perdu = True
-                self.choix = None
-                t = m["temps"]
-                self.cv.itemconfig(self.message, text=f"{a['nom']} a gagné en {t // 60:02d}:{t % 60:02d} !\nTu as perdu ce duo.")
-                self.enregistrer_temps()
-                self.peindre()
-            elif genre in ("abandon", "fin_connexion"):
-                if genre == "fin_connexion" and self.duo.role == "invite":  # l'hôte est parti : plus personne
-                    for x in self.adv.values():
-                        x["present"] = False
-                else:
-                    a["present"] = False
-                if not any(x["present"] for x in self.adv.values()) and not self.fini:
-                    self.cv.itemconfig(self.message, text="Tous tes adversaires sont partis.\nTu peux finir en solo.")
-        self.cv.itemconfig("adv", text=self.texte_adv())
-        self.cv.after(300, self.ecouter)
-
     def apres_coup(self):
         if self.duo:
-            self.duo.envoyer({"type": "prog", "n": sum(1 for i, v in enumerate(self.val)
-                                                       if v and i not in self.verr and i not in self.noires)})
+            self.mon_n = sum(1 for i, v in enumerate(self.val) if v and i not in self.verr and i not in self.noires)
+            self.duo.envoyer({"type": "prog", "n": self.mon_n})
+            self.maj_tableau()
         if self.puzzle:
             self.progression(self.val)
         if not self.saisie and all(v or i in self.noires for i, v in enumerate(self.val)) and not self.conflits():
@@ -934,6 +862,7 @@ class Jeu:
     def victoire(self):
         self.fini, self.choix = True, None
         if self.duo:
+            self.mon_temps, self.mon_n = self.temps, self.total
             self.duo.envoyer({"type": "fini", "temps": self.temps})
         self.recap = (f"Grille terminée !\n{self.temps // 60:02d}:{self.temps % 60:02d} · "
                       f"{self.erreurs} erreur(s) · {len(self.aides)} aide(s)")
@@ -952,7 +881,12 @@ class Jeu:
             if nouveaux:
                 self.recap += f"\n★ {len(nouveaux)} succès débloqué(s)"
         if self.duo:
-            self.recap = "Tu gagnes le duo !\n" + self.recap
+            self.maj_tableau()
+            k = [l["moi"] for l in self.lignes()[0]].index(True)
+            self.recap = ("Tu gagnes le duo !" if k == 0 else f"Tu termines {rang_txt(k)} !") + "\n" + self.recap
+            if self.duo.role == "hote" and any(a["temps"] is None and a["present"] for a in self.adv.values()):
+                self.recap += "\nReste connecté : le classement se complète chez tout le monde."
+            self.verifier_fin()
         self.cv.itemconfig(self.message, text=self.recap)
         self.confettis()
         n = self.n
