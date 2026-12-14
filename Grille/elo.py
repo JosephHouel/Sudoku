@@ -4,11 +4,23 @@ import math
 from Grille import historique
 
 DEPART = 400  # comme un débutant sur Chess.com
-# Comme sur Chess.com, la grille est un adversaire avec sa propre cote
-COTE_GRILLE = {1: 400, 2: 600, 3: 800, 4: 1000}
-BONUS_DEFI = 1.25  # gain multiplié en 3 vies ou au chrono max
-LENTEUR = {1: 240, 2: 360, 3: 480, 4: 600}  # temps visé au départ (en 9x9), en secondes
-ERREUR, AIDE, MALUS_ERREURS = .1, .15, 2  # le malus s'ajoute au-delà de 5 erreurs
+BASE = {1: 5, 2: 6, 3: 7, 4: 8}  # gain maximum sans les bonus (au niveau débutant)
+BONUS_DEFI = 4  # victoire en 3 vies ou au chrono max
+BONUS_ECLAIR = 1  # très difficile en moins de 40 % du temps de départ
+# par jeu : temps visé au départ pour chaque difficulté (secondes), durée d'un palier de retard, points perdus par palier
+TEMPS = {
+    "sudoku": ((240, 360, 480, 600), 60, .5),
+    "windoku": ((270, 390, 510, 660), 60, .5),
+    "diagonal": ((270, 390, 510, 660), 60, .5),
+    "consécutif": ((300, 420, 540, 720), 60, .5),
+    "chaos": ((300, 420, 600, 780), 60, .5),
+    "killer": ((420, 600, 780, 1020), 60, .4),
+    "kakuro": ((420, 600, 840, 1080), 60, .4),  # plus long : un peu plus indulgent
+    "kenken": ((90, 180, 240, 360), 30, .5),  # petites grilles (4x4 à 6x6)
+    "16x16": ((900, 1200, 1500, 2100), 120, .5),
+    "hitori": ((30, 45, 75, 105), 10, .5),  # très simple : très sévère
+}
+ERREUR, AIDE, MALUS_ERREURS = 1.5, 1.5, 2  # le malus s'ajoute au-delà de 5 erreurs
 DUEL = (6, 4, 2)  # 1er, 2e, 3e ; les autres : -1
 PERTE_MAX = -40
 # Elo à partir duquel chaque difficulté devient le minimum
@@ -41,19 +53,14 @@ def ecart(elo_actuel):
     return max(0, elo_actuel - DEPART)
 
 
-def facteur_k(elo_actuel):
-    """Amplitude des variations : grande au début, puis de plus en plus faible (40 vers 10)."""
-    return 10 + 30 * .5 ** (ecart(elo_actuel) / 300)
+def severite(elo_actuel):
+    """Multiplicateur du malus de temps : 1 au départ, puis il grandit sans limite avec le niveau."""
+    return 1 + ecart(elo_actuel) / 600
 
 
-def sanction(elo_actuel):
-    """Poids d'un mauvais temps : nul au départ, puis il grandit sans limite avec le niveau."""
-    return ecart(elo_actuel) / 600
-
-
-def temps_vise(dif, taille, elo_actuel):
+def temps_vise(mode, dif, elo_actuel):
     """Se resserre avec le niveau, sans jamais passer sous 35 % du temps de départ."""
-    return LENTEUR[dif] * max(.5, (taille / 9) ** 2) * (.35 + .65 * .5 ** (ecart(elo_actuel) / 800))
+    return TEMPS[mode][0][dif - 1] * (.35 + .65 * .5 ** (ecart(elo_actuel) / 800))
 
 
 def difficulte_mini(elo_actuel=None):
@@ -62,26 +69,19 @@ def difficulte_mini(elo_actuel=None):
     return next(dif for seuil, dif in SEUILS if e >= seuil)
 
 
-def variation(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi=False, elo_actuel=DEPART):
-    """Points gagnés ou perdus sur une partie en solo : K x (résultat - résultat attendu)."""
-    attendu = 1 / (1 + 10 ** ((COTE_GRILLE[dif] - elo_actuel) / 400))
-    k = facteur_k(elo_actuel)
+def variation(dif, temps, erreurs, aides, mode="sudoku", gagne=True, avancement=0, defi=False, elo_actuel=DEPART):
+    """Points gagnés ou perdus sur une partie en solo."""
     if not gagne:  # 3 vies ou chrono max raté : moins on a avancé, plus on perd
-        resultat = .3 * min(1, max(0, avancement))
-        points = (min(-3, k * (resultat - attendu)) - malus_erreurs(erreurs)) * (1 + sanction(elo_actuel))
-    else:
-        retard = max(0, temps / temps_vise(dif, taille, elo_actuel) - 1)
-        resultat = max(0, 1 - retard - ERREUR * erreurs - AIDE * aides)  # 1 = partie parfaite
-        points = k * (resultat - attendu) - malus_erreurs(erreurs)
-        if points < 0:
-            points *= sanction(elo_actuel)
-        points += 3 * max(0, 1 - ecart(elo_actuel) / 300)  # finir une grille encourage les débutants
-        if resultat == 1:  # une partie parfaite rapporte toujours au moins 1 point
-            points = max(1, points)
-        if points > 0 and defi:
-            points *= BONUS_DEFI
-        if dif < difficulte_mini(elo_actuel):  # grille trop facile pour ce niveau : aucun gain
-            points = min(0, points)
+        perte = 18 - 14 * min(1, max(0, avancement)) + erreurs + malus_erreurs(erreurs)
+        return -round(min(-PERTE_MAX, max(6, perte) * severite(elo_actuel)), 1)
+    cibles, palier, cout = TEMPS[mode]
+    # le gain de base fond avec le niveau (jamais sous 1), les bonus s'ajoutent ensuite
+    points = max(1, BASE[dif] * .5 ** (ecart(elo_actuel) / 600))
+    points += (BONUS_DEFI if defi else 0) + (BONUS_ECLAIR if dif == 4 and temps < .4 * cibles[3] else 0)
+    paliers = math.ceil(max(0, temps - temps_vise(mode, dif, elo_actuel)) / palier)
+    points -= ERREUR * erreurs + AIDE * aides + malus_erreurs(erreurs) + paliers * cout * severite(elo_actuel)
+    if dif < difficulte_mini(elo_actuel):  # grille trop facile pour ce niveau : aucun gain
+        points = min(0, points)
     return round(max(PERTE_MAX, points), 1)
 
 
@@ -96,9 +96,9 @@ def _appliquer(points, gain_duel=False):
     return h["classement"], h["classement"] - avant
 
 
-def maj_elo(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi=False):
+def maj_elo(dif, temps, erreurs, aides, mode, gagne=True, avancement=0, defi=False):
     """Met à jour l'Elo et renvoie (nouvel Elo, variation)."""
-    resultat = _appliquer(variation(dif if dif in COTE_GRILLE else 2, temps, erreurs, aides, taille, gagne, avancement, defi, elo()))
+    resultat = _appliquer(variation(dif if dif in BASE else 2, temps, erreurs, aides, mode, gagne, avancement, defi, elo()))
     if not gagne:
         noter_progres()
     return resultat

@@ -10,7 +10,7 @@ from GUI.hitori import Hitori, generer_hitori
 from GUI.jeu import Jeu, generer
 from Grille.reseau import Liaison, DUREE_CODE
 
-MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "hitori"]
+MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "diagonal", "killer", "hitori"]
 DIFS = {1: "Facile", 2: "Moyen", 3: "Difficile", 4: "Très difficile"}
 from GUI.presse_papiers import copier as copier_texte
 

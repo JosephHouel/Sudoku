@@ -407,7 +407,7 @@ class Hitori(Multi):
             if self.duo:  # en duel, seule la place compte
                 e, d = maj_elo_duel([l["moi"] for l in self.lignes()[0]].index(True), self.erreurs)
             else:
-                e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), self.n)
+                e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), "hitori")
             self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {txt(e)} ({txt(d, True)})")
             if self.duo:
                 self.duo.envoyer({"type": "elo", "elo": e})

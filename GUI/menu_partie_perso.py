@@ -116,6 +116,8 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
     couleurs_bouton_16x16: dict[str, str] = COULEURS_BOUTONS_MODE_DIF_DESACT.copy()
     couleurs_bouton_windoku: dict[str, str] = COULEURS_BOUTONS_MODE_DIF_DESACT.copy()
     couleurs_bouton_hitori: dict[str, str] = COULEURS_BOUTONS_MODE_DIF_DESACT.copy()
+    couleurs_bouton_killer: dict[str, str] = COULEURS_BOUTONS_MODE_DIF_DESACT.copy()
+    couleurs_bouton_diagonal: dict[str, str] = COULEURS_BOUTONS_MODE_DIF_DESACT.copy()
 
     list_couleurs_boutons_mode: list[dict[str, str]] = [
         couleurs_bouton_sudoku, 
@@ -125,25 +127,28 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
         couleurs_bouton_consecutif, 
         couleurs_bouton_16x16, 
         couleurs_bouton_windoku, 
-        couleurs_bouton_hitori
+        couleurs_bouton_hitori, 
+        couleurs_bouton_diagonal, 
+        couleurs_bouton_killer
     ]
     
     PARAMS_BOUTONS_MODES: dict[str, str | int] = {
         "largeur" : 230, 
-        "hauteur" : 74, 
+        "hauteur" : 66, 
         "police" : ("Cooper Black", 14), 
         "couleur_texte" : "#ffffff", 
         "epaisseur_bordure" : 10
     }
 
     X_COLONNE1_MODES: int = X_CADRE + RAYON_COINS_CADRE
-    Y_RANGEE1_MODES: int = Y_CADRE + RAYON_COINS_CADRE + 100
-    ECART_VERTICAL_MODES: int = 25
+    Y_RANGEE1_MODES: int = Y_CADRE + RAYON_COINS_CADRE + 80
+    ECART_VERTICAL_MODES: int = 14
     ECART_HORIZONTAL_MODES: int = 20
     X_COLONNE2_MODES: int = X_COLONNE1_MODES + PARAMS_BOUTONS_MODES["largeur"] + ECART_HORIZONTAL_MODES
     Y_RANGEE2_MODES: int = Y_RANGEE1_MODES + PARAMS_BOUTONS_MODES["hauteur"] + ECART_VERTICAL_MODES
     Y_RANGEE3_MODES: int = Y_RANGEE2_MODES + PARAMS_BOUTONS_MODES["hauteur"] + ECART_VERTICAL_MODES
     Y_RANGEE4_MODES: int = Y_RANGEE3_MODES + PARAMS_BOUTONS_MODES["hauteur"] + ECART_VERTICAL_MODES
+    Y_RANGEE5_MODES: int = Y_RANGEE4_MODES + PARAMS_BOUTONS_MODES["hauteur"] + ECART_VERTICAL_MODES
 
     canvas.create_text(
         (X_COLONNE1_MODES + PARAMS_BOUTONS_MODES["largeur"] + ECART_HORIZONTAL_MODES // 2, 
@@ -251,6 +256,30 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
             **PARAMS_BOUTONS_MODES
         )
 
+    TAG_DIAGONAL: str = "bouton_diagonal"
+    bouton_diagonal: dict[str, list[int] | int] = \
+        creer_bouton_rect(
+            canvas=canvas, 
+            coord=(X_COLONNE1_MODES, Y_RANGEE5_MODES), 
+            tag=TAG_DIAGONAL, 
+            texte="Sudoku diagonal", 
+            couleur_fond=couleurs_bouton_diagonal["couleur_fond"], 
+            couleur_bordure=couleurs_bouton_diagonal["couleur_bordure"], 
+            **PARAMS_BOUTONS_MODES
+        )
+
+    TAG_KILLER: str = "bouton_killer"
+    bouton_killer: dict[str, list[int] | int] = \
+        creer_bouton_rect(
+            canvas=canvas, 
+            coord=(X_COLONNE2_MODES, Y_RANGEE5_MODES), 
+            tag=TAG_KILLER, 
+            texte="Sudoku killer", 
+            couleur_fond=couleurs_bouton_killer["couleur_fond"], 
+            couleur_bordure=couleurs_bouton_killer["couleur_bordure"], 
+            **PARAMS_BOUTONS_MODES
+        )
+
     list_boutons_mode: list[dict[str, list[int] | int]] = [
         bouton_hitori, 
         bouton_sudoku, 
@@ -259,7 +288,9 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
         bouton_consecutif, 
         bouton_kakuro, 
         bouton_kenken, 
-        bouton_windoku
+        bouton_windoku, 
+        bouton_diagonal, 
+        bouton_killer
     ]
     
     survole_non_survole(
@@ -324,6 +355,50 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
         fond=[bouton_consecutif["fond"]], 
         bordure=bouton_consecutif["bordure"], 
         couleurs=couleurs_bouton_consecutif
+    )
+
+    survole_non_survole(
+        canvas=canvas, 
+        tags_ou_ids=[TAG_DIAGONAL], 
+        fond=[bouton_diagonal["fond"]], 
+        bordure=bouton_diagonal["bordure"], 
+        couleurs=couleurs_bouton_diagonal
+    )
+    canvas.tag_bind(
+        tagOrId=TAG_DIAGONAL, 
+        sequence="<Button-1>", 
+        func=lambda event : bouton_active(
+            canvas=canvas, 
+            bouton_act=bouton_diagonal, 
+            boutons_desact=[bouton for bouton in list_boutons_mode if bouton != bouton_diagonal], 
+            couleurs_act=COULEURS_BOUTONS_MODE_DIF_ACT, 
+            couleurs_desact=COULEURS_BOUTONS_MODE_DIF_DESACT, 
+            couleurs_bouton_act=couleurs_bouton_diagonal, 
+            list_couleurs_boutons_desact=[couleurs for couleurs in list_couleurs_boutons_mode \
+                                     if couleurs != couleurs_bouton_diagonal]
+        )
+    )
+
+    survole_non_survole(
+        canvas=canvas, 
+        tags_ou_ids=[TAG_KILLER], 
+        fond=[bouton_killer["fond"]], 
+        bordure=bouton_killer["bordure"], 
+        couleurs=couleurs_bouton_killer
+    )
+    canvas.tag_bind(
+        tagOrId=TAG_KILLER, 
+        sequence="<Button-1>", 
+        func=lambda event : bouton_active(
+            canvas=canvas, 
+            bouton_act=bouton_killer, 
+            boutons_desact=[bouton for bouton in list_boutons_mode if bouton != bouton_killer], 
+            couleurs_act=COULEURS_BOUTONS_MODE_DIF_ACT, 
+            couleurs_desact=COULEURS_BOUTONS_MODE_DIF_DESACT, 
+            couleurs_bouton_act=couleurs_bouton_killer, 
+            list_couleurs_boutons_desact=[couleurs for couleurs in list_couleurs_boutons_mode \
+                                     if couleurs != couleurs_bouton_killer]
+        )
     )
 
     PARAMS_BOUTONS_DIF: dict[str, str | int] = {
@@ -704,7 +779,7 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
             canvas=canvas, 
             tags_ou_ids=[TAG, TAG_RETOUR, TAG_JOUER, TAG_16X16, TAG_CHAOS, TAG_CONSECUTIF, 
                          TAG_DIFFICILE, TAG_FACILE, TAG_KAKURO, TAG_KENKEN, 
-                         TAG_MOYEN, TAG_TRES_DIFFICILE, TAG_WINDOKU, TAG_SUDOKU, TAG_HITORI]
+                         TAG_MOYEN, TAG_TRES_DIFFICILE, TAG_WINDOKU, TAG_SUDOKU, TAG_DIAGONAL, TAG_KILLER, TAG_HITORI]
         )
     )
 
@@ -718,13 +793,13 @@ def aller_menu_partie_perso(canvas: tk.Canvas) -> None:
             couleurs_bouton_act=COULEURS_BOUTONS_MODE_DIF_ACT, 
             tags_ou_ids_page_suppr=[TAG, TAG_HITORI, TAG_16X16, TAG_CHAOS, TAG_CONSECUTIF, TAG_DIFFICILE, 
                                     TAG_FACILE, TAG_JOUER, TAG_KAKURO, TAG_KENKEN, TAG_MOYEN, 
-                                    TAG_RETOUR, TAG_SUDOKU, TAG_TRES_DIFFICILE, TAG_WINDOKU]
+                                    TAG_RETOUR, TAG_SUDOKU, TAG_DIAGONAL, TAG_KILLER, TAG_TRES_DIFFICILE, TAG_WINDOKU]
         )
     )
 
     # défi du jour et code de grille à partager
     toutes = [TAG, TAG_HITORI, TAG_16X16, TAG_CHAOS, TAG_CONSECUTIF, TAG_DIFFICILE, TAG_FACILE, TAG_JOUER, TAG_KAKURO,
-              TAG_KENKEN, TAG_MOYEN, TAG_RETOUR, TAG_SUDOKU, TAG_TRES_DIFFICILE, TAG_WINDOKU]
+              TAG_KENKEN, TAG_MOYEN, TAG_RETOUR, TAG_SUDOKU, TAG_DIAGONAL, TAG_KILLER, TAG_TRES_DIFFICILE, TAG_WINDOKU]
     widgets_barre = []
 
     def lancer(mode, dif, graine, defi=False, saisie=False):

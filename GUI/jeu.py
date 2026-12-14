@@ -33,7 +33,7 @@ THEMES = {  # le thème « clair » garde le fond d'origine du jeu
 }
 REGLES = {
     "sudoku": "Remplis la grille avec les chiffres de 1 à 9 : chaque ligne, chaque colonne et chaque bloc 3×3 contient tous les chiffres, une seule fois.",
-    "windoku": "Règles du sudoku, plus les 4 carrés violets : chacun doit aussi contenir les chiffres de 1 à 9 une seule fois.",
+    "windoku": "Règles du sudoku, plus les 4 carrés verts : chacun doit aussi contenir les chiffres de 1 à 9 une seule fois.",
     "consécutif": "Règles du sudoku. Entre deux cases séparées par une barre noire, les chiffres se suivent (ex. 4 et 5). Sans barre, ils ne se suivent pas.",
     "chaos": "Règles du sudoku, mais les zones ont des formes irrégulières (traits épais) : chaque zone contient aussi 1 à 9 une seule fois.",
     "kenken": "Chaque ligne et chaque colonne contient chaque chiffre une seule fois. Dans chaque cage (traits épais), les chiffres doivent donner le nombre indiqué avec l'opération indiquée.",
@@ -42,7 +42,10 @@ REGLES = {
     "killer": "Règles du sudoku. Les cages en pointillés rouges ne répètent aucun chiffre et leur somme est le petit nombre indiqué en haut à gauche.",
     "16x16": "Remplis la grille avec les chiffres de 1 à 16 : chaque ligne, colonne et bloc 4×4 les contient une seule fois. Tape 1 puis 2 pour écrire 12.",
 }
-CLAIRES = {"#B9B9FA", "#9B9BD1", "#9FC4F5", "#85A6CF", "#E8C864", "#CDAE50", "#EFE0A8", "#FFEFB0",
+# zones du killer : (case libre, chiffre donné)
+TEINTES_CAGES = (("#FFF1B8", "#EBDD9C"), ("#E3D5F7", "#CDBCE6"), ("#FFDCB8", "#EBC49C"),
+                 ("#D3F0DA", "#B9DCC2"), ("#F7D6EC", "#E3BCD6"), ("#E6ECC0", "#D0D8A2"))
+CLAIRES = {c for paire in TEINTES_CAGES for c in paire} | {"#CDEFC0", "#B5E0A5",
            "#99FF99", "#ffb4b4", "#d99b9b", "#bbebbb"}
 class Bascule:
     """Petit interrupteur (get / set) pour les options du jeu."""
@@ -379,7 +382,7 @@ class Jeu(Multi):
 
     def rater(self):
         """Défaite en 3 vies ou au chrono max : perte d'Elo selon l'avancement."""
-        e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False, self.avancement()) \
+        e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.mode, False, self.avancement()) \
             if not self.duo else maj_elo_duel(None, self.erreurs)
         self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {txt(e)} ({txt(d, True)})")
 
@@ -448,19 +451,37 @@ class Jeu(Multi):
             for fin in ((x0 + n * t, y0 + n * t), (x0 + n * t, y0)):
                 cv.create_line(x0, y0 + (n * t if fin[1] == y0 else 0), *fin, fill="#7A5FD0", width=2, tags=TAG)
         if self.mode == "killer":
-            ident = {}
-            for num, cage in enumerate(self.info["cages"]):
-                for r, c in cage["cases"]:
-                    ident[r * n + c] = num
-                r, c = min(map(tuple, cage["cases"]))
-                cv.create_text(x0 + c * t + 4, y0 + r * t + 2, anchor=tk.NW, text=cage["résultat"],
-                               font=("Arial", 9, "bold"), fill="#B00020", tags=TAG)
+            ident = {r * n + c: num for num, cage in enumerate(self.info["cages"]) for r, c in cage["cases"]}
+            voisines = [set() for _ in self.info["cages"]]
             for i in range(n * n):
-                x, y = pos(i)
-                if i % n < n - 1 and ident[i] != ident[i + 1]:
-                    cv.create_line(x + t, y + 4, x + t, y + t - 4, fill="#B00020", dash=(3, 3), tags=TAG)
-                if i < n * (n - 1) and ident[i] != ident[i + n]:
-                    cv.create_line(x + 4, y + t, x + t - 4, y + t, fill="#B00020", dash=(3, 3), tags=TAG)
+                for j in ([i + 1] if i % n < n - 1 else []) + ([i + n] if i < n * (n - 1) else []):
+                    voisines[ident[i]].add(ident[j])
+                    voisines[ident[j]].add(ident[i])
+            teinte = {}  # deux zones voisines n'ont jamais la même couleur
+            for num in range(len(voisines)):
+                prises = {teinte.get(v) for v in voisines[num] if v != num}
+                teinte[num] = next(k for k in range(len(TEINTES_CAGES)) if k not in prises)
+            self.teintes = [TEINTES_CAGES[teinte[ident[i]]] for i in range(n * n)]
+            meme = lambda r, c, num: 0 <= r < n and 0 <= c < n and ident[r * n + c] == num
+            m = 4  # marge du contour à l'intérieur de la zone
+            for i in range(n * n):
+                (x, y), (r, c), num = pos(i), divmod(i, n), ident[i]
+                gauche, droite = (0 if meme(r, c - 1, num) else m), (0 if meme(r, c + 1, num) else m)
+                haut, bas = (0 if meme(r - 1, c, num) else m), (0 if meme(r + 1, c, num) else m)
+                bords = ((haut, (x + gauche, y + m, x + t - droite, y + m)),
+                         (bas, (x + gauche, y + t - m, x + t - droite, y + t - m)),
+                         (gauche, (x + m, y + haut, x + m, y + t - bas)),
+                         (droite, (x + t - m, y + haut, x + t - m, y + t - bas)))
+                for bord, coords in bords:
+                    if bord:
+                        cv.create_line(*coords, fill="#ffffff", width=2, tags=TAG)  # lisible sur case sombre
+                        cv.create_line(*coords, fill="#B00020", width=2, dash=(5, 2), tags=TAG)
+            for cage in self.info["cages"]:
+                r, c = min(map(tuple, cage["cases"]))
+                somme = cv.create_text(x0 + c * t + 3, y0 + r * t + 2, anchor=tk.NW, text=cage["résultat"],
+                                       font=("Arial", 10, "bold"), fill="#B00020", tags=TAG)
+                fond = cv.create_rectangle(*cv.bbox(somme), fill="#ffffff", outline="", tags=TAG)
+                cv.tag_lower(fond, somme)
         for item in self.textes + self.nt:  # les chiffres restent au-dessus des traits
             cv.tag_raise(item)
         if self.mode == "windoku":
@@ -547,17 +568,17 @@ class Jeu(Multi):
             else:
                 couleur = T["verr"] if i in self.verr else T["case"]
                 if self.mode == "windoku" and i // n in (1, 2, 3, 5, 6, 7) and i % n in (1, 2, 3, 5, 6, 7):
-                    couleur = "#9B9BD1" if i in self.verr else "#B9B9FA"
+                    couleur = "#B5E0A5" if i in self.verr else "#CDEFC0"  # vert clair
                 if self.mode == "diagonal" and (i // n == i % n or i // n + i % n == n - 1):
                     couleur = "#C8D6EA" if i in self.verr else "#DDE8F8"
+                if self.mode == "killer":
+                    couleur = self.teintes[i][i in self.verr]
                 if i in self.aides:
                     couleur = "#99FF99"
                 if i in liees:
-                    couleur = {"#B9B9FA": "#9FC4F5", "#9B9BD1": "#85A6CF"}.get(couleur) or (
-                        T["lienverr"] if i in self.verr else T["lien"])
-                    if self.mode == "windoku":
-                        couleur = {"#9FC4F5": "#E8C864", "#85A6CF": "#CDAE50",
-                                   T["lienverr"]: "#EFE0A8"}.get(couleur, "#FFEFB0")
+                    # en windoku le thème forêt (liens verts) se confondrait avec les carrés : bleu pâle
+                    L = THEMES["clair"] if self.mode == "windoku" and self.theme == "forêt" else T
+                    couleur = L["lienverr"] if i in self.verr else L["lien"]
                 if i in faux:
                     couleur = "#d99b9b" if i in self.verr else "#ffb4b4"
                 if self.fini and not self.perdu:
@@ -943,7 +964,7 @@ class Jeu(Multi):
                 if self.duo:  # en duel, seule la place compte
                     e, d = maj_elo_duel([l["moi"] for l in self.lignes()[0]].index(True), self.erreurs)
                 else:
-                    e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n,
+                    e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.mode,
                                    defi=self.vies_on.get() or self.limite_on.get())
                 self.recap += f"\nElo {txt(e)} ({txt(d, True)})"
                 if self.duo:

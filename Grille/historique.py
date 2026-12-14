@@ -2,7 +2,7 @@
 import json
 
 FICHIER = "Sauvegardes/historique.json"
-MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "hitori"]
+MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "diagonal", "killer", "hitori"]
 NOMS_RANGS = ("bronze", "argent", "or", "légende")
 
 

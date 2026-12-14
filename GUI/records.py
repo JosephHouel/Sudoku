@@ -33,7 +33,7 @@ def aller_records(canvas: tk.Canvas) -> None:
     for x, nom in colonnes.values():
         canvas.create_text(x, 178, text=nom, fill="#BBBBBB", font=(POLICE, 11, "bold"), tags=TAG)
     for i, mode in enumerate(MODES):
-        y = 212 + 38 * i
+        y = 205 + 31 * i
         canvas.create_text(58, y, text=mode.capitalize(), fill=BLANC, font=(POLICE, 14), anchor=tk.W, tags=TAG)
         for dif, (x, _) in colonnes.items():
             temps = [p["temps"] for p in h["parties"] if p["mode"] == mode and p["dif"] == dif]
