@@ -2,6 +2,7 @@
 L'hôte relaie à tous les autres les messages reçus ; chaque message porte l'identifiant « de » de son auteur."""
 import json
 import queue
+import secrets
 import socket
 import threading
 import time
@@ -9,9 +10,6 @@ import time
 PORT = 50555
 MAX_INVITES = 5
 DUREE_CODE = 10 * 60  # durée de validité d'un code, en secondes
-
-# Brouillage du code : multiplication modulo un million, réversible car MULTIPLICATEUR est premier avec 10**6
-MULTIPLICATEUR, DECALAGE = 741_457, 283_919
 
 
 def ip_locale():
@@ -27,22 +25,26 @@ def ip_locale():
             return "127.0.0.1"
 
 
-def creer_code(ip, instant=None):
-    """Code à 6 chiffres : la fin de l'adresse IP et un numéro de période, brouillés ensemble."""
-    _, _, c, d = (int(x) for x in ip.split("."))
-    periode = int((time.time() if instant is None else instant) // DUREE_CODE) % 15
-    valeur = periode * 65536 + c * 256 + d
-    return f"{(valeur * MULTIPLICATEUR + DECALAGE) % 10**6:06d}"
-
-
-def adresse_du_code(code, mon_ip):
-    """Retrouve l'adresse de l'hôte : début de notre propre adresse + fin contenue dans le code."""
-    valeur = (int(code) - DECALAGE) * pow(MULTIPLICATEUR, -1, 10**6) % 10**6
-    if valeur >= 15 * 65536:
-        return None
-    c, d = divmod(valeur % 65536, 256)
-    a, b = mon_ip.split(".")[:2]
-    return f"{a}.{b}.{c}.{d}"
+def chercher_hote(code):
+    """Demande à tout le réseau local qui a créé la partie portant ce code ; renvoie son adresse ou None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.settimeout(1)
+        diffusion = ip_locale().rsplit(".", 1)[0] + ".255"
+        for _ in range(4):  # plusieurs essais : un message de ce type peut se perdre
+            for cible in ("255.255.255.255", diffusion, "127.0.0.1"):
+                try:
+                    s.sendto(f"SUDOKU? {code}".encode(), (cible, PORT))
+                except OSError:
+                    pass
+            try:
+                while True:
+                    reponse, (adresse, _port) = s.recvfrom(64)
+                    if reponse == f"SUDOKU! {code}".encode():
+                        return adresse
+            except OSError:
+                pass
+    return None
 
 
 def _ecrire(sock, message):
@@ -80,11 +82,14 @@ class Liaison:
         self.etat, self.erreur = "libre", ""  # libre, attente, connexion, connecte, ferme, erreur
         self.verrou = threading.Lock()
         self.code, self.expiration = "", 0  # côté hôte : code en cours et heure de fin de validité
+        self.annonce = None  # côté hôte : répond aux invités qui cherchent la partie
 
     # ----- hôte -----
     def nouveau_code(self):
-        maintenant = time.time()
-        self.code, self.expiration = creer_code(ip_locale(), maintenant), maintenant + DUREE_CODE
+        ancien = self.code
+        while self.code == ancien:  # tiré au hasard : aucun rapport avec l'adresse IP
+            self.code = f"{secrets.randbelow(10**6):06d}"
+        self.expiration = time.time() + DUREE_CODE
 
     def code_valide(self, code):
         return code == self.code and time.time() < self.expiration
@@ -95,12 +100,30 @@ class Liaison:
             self.serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             self.serveur.bind(("", PORT))
             self.serveur.listen(MAX_INVITES)
+            self.annonce = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.annonce.bind(("", PORT))
+            self.annonce.settimeout(0.5)
         except OSError as e:
             self.etat, self.erreur = "erreur", f"Impossible d'ouvrir le port {PORT} : {e}"
             return
         self.nouveau_code()
         self.etat = "attente"
         threading.Thread(target=self._accepter, daemon=True).start()
+        threading.Thread(target=self._repondre, daemon=True).start()
+
+    def _repondre(self):
+        """Ne répond qu'à ceux qui donnent le bon code, tant que la salle est ouverte."""
+        while self.accepte:
+            try:
+                demande, expediteur = self.annonce.recvfrom(64)
+                mot, _, code = demande.decode("ascii").partition(" ")
+                if mot == "SUDOKU?" and self.code_valide(code):
+                    self.annonce.sendto(f"SUDOKU! {code}".encode(), expediteur)
+            except socket.timeout:
+                pass
+            except (OSError, UnicodeError):
+                time.sleep(0.1)
+        self.annonce.close()
 
     def _accepter(self):
         while self.accepte:
@@ -168,14 +191,15 @@ class Liaison:
         threading.Thread(target=self._connecter, args=(code.replace(" ", ""),), daemon=True).start()
 
     def _connecter(self, code):
-        adresse = None
-        if len(code) == 6 and code.isascii() and code.isdigit():
-            adresse = adresse_du_code(code, ip_locale())
-        if not adresse:
+        if not (len(code) == 6 and code.isascii() and code.isdigit()):
             self.erreur, self.etat = "Code invalide : il faut les 6 chiffres donnés par l'hôte.", "erreur"
             return
         erreur = ("Connexion impossible : vérifie le code, que vous êtes sur le même réseau "
                   f"et que le pare-feu laisse passer le port {PORT}.")
+        adresse = chercher_hote(code)
+        if not adresse:
+            self.erreur, self.etat = "Partie introuvable : code faux ou expiré, autre réseau, ou pare-feu.", "erreur"
+            return
         try:
             connexion = socket.create_connection((adresse, PORT), timeout=8)
             _ecrire(connexion, {"type": "code", "code": code})
