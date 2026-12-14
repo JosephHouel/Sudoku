@@ -4,13 +4,16 @@ import math
 from Grille import historique
 
 DEPART = 400  # comme un débutant sur Chess.com
-BASE = {1: 8, 2: 9, 3: 10, 4: 10}  # gain maximum sans les bonus
-BONUS_DEFI = 4  # victoire en 3 vies ou au chrono max
-BONUS_ECLAIR = 1  # très difficile en moins de 4 minutes
-LENTEUR = {1: 240, 2: 360, 3: 480, 4: 600}  # au-delà (en 9x9), -0,5 par minute entamée
-ERREUR, AIDE, MALUS_ERREURS = 1.5, 1.5, 2  # le malus s'ajoute au-delà de 5 erreurs
+# Comme sur Chess.com, la grille est un adversaire avec sa propre cote
+COTE_GRILLE = {1: 400, 2: 600, 3: 800, 4: 1000}
+BONUS_DEFI = 1.25  # gain multiplié en 3 vies ou au chrono max
+LENTEUR = {1: 240, 2: 360, 3: 480, 4: 600}  # temps visé au départ (en 9x9), en secondes
+ERREUR, AIDE, MALUS_ERREURS = .1, .15, 2  # le malus s'ajoute au-delà de 5 erreurs
 DUEL = (6, 4, 2)  # 1er, 2e, 3e ; les autres : -1
-PERTE_MAX = -20
+PERTE_MAX = -40
+# Elo à partir duquel chaque difficulté devient le minimum
+SEUILS = ((800, 4), (650, 3), (500, 2), (0, 1))
+TAILLE_HITORI = {1: 5, 2: 6, 3: 7, 4: 8}
 NIVEAUX = ((0, "Débutant", "#E05555"), (15, "Apprenti", "#E8893C"), (30, "Confirmé", "#F1C40F"),
            (50, "Expert", "#2ECC71"), (70, "Maître", "#4AA3FF"), (90, "Légende", "#C77DFF"))
 
@@ -33,21 +36,61 @@ def malus_erreurs(erreurs):
     return MALUS_ERREURS if erreurs > 5 else 0
 
 
-def variation(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi=False):
-    """Points gagnés ou perdus sur une partie en solo."""
+def ecart(elo_actuel):
+    """Points au-dessus de l'Elo de départ."""
+    return max(0, elo_actuel - DEPART)
+
+
+def facteur_k(elo_actuel):
+    """Amplitude des variations : grande au début, puis de plus en plus faible (40 vers 10)."""
+    return 10 + 30 * .5 ** (ecart(elo_actuel) / 300)
+
+
+def sanction(elo_actuel):
+    """Poids d'un mauvais temps : nul au départ, puis il grandit sans limite avec le niveau."""
+    return ecart(elo_actuel) / 600
+
+
+def temps_vise(dif, taille, elo_actuel):
+    """Se resserre avec le niveau, sans jamais passer sous 35 % du temps de départ."""
+    return LENTEUR[dif] * max(.5, (taille / 9) ** 2) * (.35 + .65 * .5 ** (ecart(elo_actuel) / 800))
+
+
+def difficulte_mini(elo_actuel=None):
+    """Difficulté la plus basse proposée à ce niveau (1 à 4)."""
+    e = elo() if elo_actuel is None else elo_actuel
+    return next(dif for seuil, dif in SEUILS if e >= seuil)
+
+
+def variation(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi=False, elo_actuel=DEPART):
+    """Points gagnés ou perdus sur une partie en solo : K x (résultat - résultat attendu)."""
+    attendu = 1 / (1 + 10 ** ((COTE_GRILLE[dif] - elo_actuel) / 400))
+    k = facteur_k(elo_actuel)
     if not gagne:  # 3 vies ou chrono max raté : moins on a avancé, plus on perd
-        perte = 18 - 14 * min(1, max(0, avancement)) + erreurs + malus_erreurs(erreurs)
-        return -round(min(-PERTE_MAX, max(6, perte)))
-    points = BASE[dif] + (BONUS_DEFI if defi else 0) + (BONUS_ECLAIR if dif == 4 and temps < 240 else 0)
-    retard = temps - LENTEUR[dif] * max(.5, (taille / 9) ** 2)
-    points -= ERREUR * erreurs + AIDE * aides + malus_erreurs(erreurs) + max(0, math.ceil(retard / 60)) / 2
-    return max(PERTE_MAX, points)
+        resultat = .3 * min(1, max(0, avancement))
+        points = (min(-3, k * (resultat - attendu)) - malus_erreurs(erreurs)) * (1 + sanction(elo_actuel))
+    else:
+        retard = max(0, temps / temps_vise(dif, taille, elo_actuel) - 1)
+        resultat = max(0, 1 - retard - ERREUR * erreurs - AIDE * aides)  # 1 = partie parfaite
+        points = k * (resultat - attendu) - malus_erreurs(erreurs)
+        if points < 0:
+            points *= sanction(elo_actuel)
+        points += 3 * max(0, 1 - ecart(elo_actuel) / 300)  # finir une grille encourage les débutants
+        if resultat == 1:  # une partie parfaite rapporte toujours au moins 1 point
+            points = max(1, points)
+        if points > 0 and defi:
+            points *= BONUS_DEFI
+        if dif < difficulte_mini(elo_actuel):  # grille trop facile pour ce niveau : aucun gain
+            points = min(0, points)
+    return round(max(PERTE_MAX, points), 1)
 
 
-def _appliquer(points):
+def _appliquer(points, gain_duel=False):
     h = historique.charger()
     avant = h.get("classement", DEPART)
-    h["classement"] = max(100, avant + points)
+    if points > 0 and gain_duel:
+        points = max(1, points * .5 ** (ecart(avant) / 600))
+    h["classement"] = round(max(100, avant + points), 1)
     h["elos"] = (h.get("elos", []) + [h["classement"]])[-200:]
     _ecrire(h)
     return h["classement"], h["classement"] - avant
@@ -55,7 +98,7 @@ def _appliquer(points):
 
 def maj_elo(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi=False):
     """Met à jour l'Elo et renvoie (nouvel Elo, variation)."""
-    resultat = _appliquer(variation(dif if dif in BASE else 2, temps, erreurs, aides, taille, gagne, avancement, defi))
+    resultat = _appliquer(variation(dif if dif in COTE_GRILLE else 2, temps, erreurs, aides, taille, gagne, avancement, defi, elo()))
     if not gagne:
         noter_progres()
     return resultat
@@ -64,7 +107,7 @@ def maj_elo(dif, temps, erreurs, aides, taille=9, gagne=True, avancement=0, defi
 def maj_elo_duel(rang_arrivee, erreurs):
     """Duel en ligne : points selon la place (0 = premier, None = pas terminé)."""
     points = DUEL[rang_arrivee] if rang_arrivee is not None and rang_arrivee < len(DUEL) else -1
-    resultat = _appliquer(points - malus_erreurs(erreurs))
+    resultat = _appliquer(points - malus_erreurs(erreurs), gain_duel=True)
     noter_progres()
     return resultat
 
@@ -80,20 +123,17 @@ def rang(p):
     return [(t, c) for s, t, c in NIVEAUX if p >= s][-1]
 
 
-def pourcentage(elo_actuel, grilles):
-    """Courbe un peu logarithmique : 99 % à 200 victoires (10 % à 15, 26 % à 40, 48 % à 80)."""
-    # une victoire vaut à peu près 9 points d'Elo
-    x = max(0, .8 * (elo_actuel - DEPART) / 9 + .2 * grilles)
-    return round(min(100, 99 * math.log1p(x / 200) / math.log(2)), 1)
+def pourcentage(elo_actuel):
+    """Tend vers 100 % sans l'atteindre : 50 % à 1000, 75 % à 1600, 90 % vers 2400."""
+    return min(99.9, round(100 * (1 - .5 ** (ecart(elo_actuel) / 600)), 1))
 
 
 def niveau():
     """Niveau global : (pourcentage, titre, couleur).
 
-    Il dépend surtout de l'Elo (il peut donc régresser) et un peu du nombre de grilles finies.
+    Il dépend uniquement de l'Elo : enchaîner les grilles ne suffit pas à monter.
     """
-    h = historique.charger()
-    p = pourcentage(h.get("classement", DEPART), len(historique.comptees(h["parties"])))
+    p = pourcentage(elo())
     return (p, *rang(p))
 
 

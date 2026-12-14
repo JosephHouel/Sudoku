@@ -4,7 +4,7 @@ import hashlib
 import json
 import tkinter as tk
 
-from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt
+from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt, difficulte_mini, TAILLE_HITORI
 from Grille.historique import charger
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
@@ -84,6 +84,7 @@ class Hitori(Multi):
         self.dif, self.record, self.origine, self.source = dif, None, None, None
         self.noires, self.aides, self.pile, self.refaire = set(), set(), [], []
         self.fini, self.temps, self.erreurs, self.joue, self.modal, self.verif = False, 0, 0, 0, None, True
+        releve = False  # difficulté augmentée à cause du niveau
         if sauv:
             ex = sauv.get("extra") or {}
             self.n = len(sauv["grille_actuelle"])
@@ -98,6 +99,9 @@ class Hitori(Multi):
             self.n, self.sol = len(partie[0]), set(partie[1])
             self.val = [v for ligne in partie[0] for v in ligne]
         else:
+            if dif is not None and dif < difficulte_mini():
+                self.dif, releve = difficulte_mini(), True
+                n = TAILLE_HITORI[self.dif]
             self.n = n
             g, self.sol = generer_hitori(n)
             self.val = [v for ligne in g for v in ligne]
@@ -120,6 +124,9 @@ class Hitori(Multi):
         self.horloge = cv.create_text(640, 24, font=("Century", 20), tags=TAG)
         self.message = cv.create_text(1140, 80, anchor=tk.N, font=("Bell MT", 14, "bold"), width=240, tags=TAG)
         cv.create_text(620 if self.duo else 640, 672, text=REGLE, width=700 if self.duo else 900, font=("Century", 12), tags=TAG)
+        if releve:
+            nom = {2: "Moyen", 3: "Difficile", 4: "Très difficile"}[self.dif]
+            cv.itemconfig(self.message, text=f"Difficulté ajustée à ton niveau : {nom}")
         if self.record is not None:
             cv.create_text(1130, 70, text=f"Meilleur temps : {self.record // 60:02d}:{self.record % 60:02d}",
                            font=("Century", 15, "bold"), tags=TAG)

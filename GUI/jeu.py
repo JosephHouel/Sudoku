@@ -3,7 +3,7 @@ import json, math, random, datetime, re, hashlib
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
-from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt
+from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt, difficulte_mini
 from Grille.historique import charger
 from GUI.presse_papiers import copier as copier_texte
 from GUI.animations import retour_menu
@@ -223,6 +223,7 @@ class Jeu(Multi):
         self.perdu, self.erreurs, self.coups, self.vies = False, 0, 0, 3
         self.pile, self.refaire, self.notes = [], [], {}
         self.aides, self.graine = set(), None
+        releve = False  # difficulté augmentée à cause du niveau
         if sauv:
             depart, self.sol, self.info = sauv["grille_actuelle"], sauv.get("grille_solution"), sauv.get("extra") or {}
             self.temps, self.dif = sauv.get("temps", 0), sauv.get("difficulte")
@@ -234,8 +235,11 @@ class Jeu(Multi):
         elif depart:
             self.sol, self.info = None, {}
         else:
+            # un code partagé ou le défi du jour gardent leur difficulté : même grille pour tous
+            if graine is None and not defi and dif is not None and dif < difficulte_mini():
+                self.dif, releve = difficulte_mini(), True
             self.graine = graine if graine is not None else random.randrange(10 ** 5)
-            depart, self.sol, self.info = generer(self.mode, dif, self.graine)
+            depart, self.sol, self.info = generer(self.mode, self.dif, self.graine)
         self.puzzle = self.puzzle or self.info.get("puzzle")
         self.graine = self.graine if self.graine is not None else self.info.get("graine")
         self.defi = defi or bool(self.info.get("defi"))
@@ -270,6 +274,9 @@ class Jeu(Multi):
         fenetre = self.cv.winfo_toplevel()
         fenetre.protocol("WM_DELETE_WINDOW", lambda: (self.quitter(), fenetre.destroy()))
         self.appliquer_theme()
+        if releve:
+            nom = {2: "Moyen", 3: "Difficile", 4: "Très difficile"}[self.dif]
+            self.cv.itemconfig(self.message, text=f"Difficulté ajustée à ton niveau : {nom}")
         if self.saisie:
             self.cv.itemconfig(self.message, text="Tape ta grille puis clique sur Valider")
         if self.duo:
