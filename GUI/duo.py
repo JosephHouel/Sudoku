@@ -1,4 +1,5 @@
 import random
+import time
 import tkinter as tk
 
 from GUI import profils
@@ -7,7 +8,7 @@ from GUI.boutons import Pastille
 from GUI.fenetre import LARGEUR_PIXEL_FENETRE, HAUTEUR_PIXEL_FENETRE
 from GUI.hitori import Hitori, generer_hitori
 from GUI.jeu import Jeu, generer
-from Grille.reseau import Liaison, ip_locale, PORT
+from Grille.reseau import Liaison, DUREE_CODE
 
 MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "hitori"]
 DIFS = {1: "Facile", 2: "Moyen", 3: "Difficile", 4: "Très difficile"}
@@ -32,7 +33,7 @@ class PageDuo:
         self.p_dif = Pastille(cv, (330, 248), 320, 46, " ", self.changer_dif, style="gris", info="Changer la difficulté", **p)
         self.maj_choix()
         Pastille(cv, (330, 316), 260, 50, "Créer la salle", self.creer, style="bleu", **p)
-        cv.create_text(950, 190, text="Adresse de l'hôte :", fill="#ffffff", font=("Century", 13), tags=TAG)
+        cv.create_text(950, 190, text="Code de la partie (6 chiffres) :", fill="#ffffff", font=("Century", 13), tags=TAG)
         self.entree = tk.Entry(cv, width=20, font=("Century", 14), justify="center", relief="flat",
                                highlightthickness=3, highlightbackground="#939393", highlightcolor="#5C8DBD")
         self.entree.bind("<Return>", lambda e: self.rejoindre())
@@ -40,7 +41,7 @@ class PageDuo:
         Pastille(cv, (950, 316), 260, 50, "Rejoindre", self.rejoindre, style="bleu", **p)
         cv.create_text(640, 415, width=1050, fill="#BBBBBB", font=("Century", 11), justify=tk.CENTER, tags=TAG,
                        text=(f"Tous les joueurs doivent être sur le même réseau (même Wi-Fi). L'hôte crée la salle, "
-                             f"les autres tapent son adresse (port {PORT}). Jusqu'à 5 amis peuvent le rejoindre, "
+                             f"les autres tapent son code à 6 chiffres (valable {DUREE_CODE // 60} min). Jusqu'à 5 amis peuvent le rejoindre, "
                              "puis l'hôte lance la partie. Le classement se remplit au fur et à mesure des arrivées."))
         self.liste = cv.create_text(640, 495, width=1050, fill="#ffffff", font=("Century", 14, "bold"),
                                     justify=tk.CENTER, tags=TAG)
@@ -79,14 +80,18 @@ class PageDuo:
         self.role, self.liaison = "hote", Liaison("hote")
         self.liaison.heberger()
         if self.liaison.etat != "erreur":
-            self.dire(f"Dis à tes amis de rejoindre à l'adresse : {ip_locale()}   (port {PORT})")
-            self.bouton_copier(ip_locale())
+            self.afficher_code()
             self.afficher_salle({0: self.nom})
 
-    def bouton_copier(self, adresse):
-        """Petit bouton à droite du code de la partie (l'adresse de l'hôte)."""
+    def afficher_code(self):
+        fin = time.strftime("%H:%M", time.localtime(self.liaison.expiration))
+        self.dire(f"Code de la partie : {self.liaison.code}   (valable jusqu'à {fin})")
+        self.bouton_copier(self.liaison.code)
+
+    def bouton_copier(self, code):
+        """Petit bouton à droite du code de la partie."""
         def copier():
-            ok = copier_texte(self.cv, adresse)
+            ok = copier_texte(self.cv, code)
             self.cv.itemconfig(bouton.parts["texte"], text="Copié ✓" if ok else "Échec")
         droite = self.cv.bbox(self.statut)[2]
         bouton = Pastille(self.cv, (droite + 66, 565), 104, 32, "Copier", copier, style="gris",
@@ -109,6 +114,9 @@ class PageDuo:
             liaison.fermer()
             self.liaison = liaison = None
         if liaison and self.role == "hote":
+            if time.time() >= liaison.expiration:  # code périmé : on en affiche un nouveau
+                liaison.nouveau_code()
+                self.afficher_code()
             joueurs = {0: self.nom, **dict(liaison.noms)}
             if joueurs != self.salle:  # quelqu'un est arrivé ou parti : tout le monde voit la salle
                 self.salle = joueurs

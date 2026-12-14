@@ -4,9 +4,14 @@ import json
 import queue
 import socket
 import threading
+import time
 
 PORT = 50555
 MAX_INVITES = 5
+DUREE_CODE = 10 * 60  # durée de validité d'un code, en secondes
+
+# Brouillage du code : multiplication modulo un million, réversible car MULTIPLICATEUR est premier avec 10**6
+MULTIPLICATEUR, DECALAGE = 741_457, 283_919
 
 
 def ip_locale():
@@ -20,6 +25,24 @@ def ip_locale():
             return socket.gethostbyname(socket.gethostname())
         except OSError:
             return "127.0.0.1"
+
+
+def creer_code(ip, instant=None):
+    """Code à 6 chiffres : la fin de l'adresse IP et un numéro de période, brouillés ensemble."""
+    _, _, c, d = (int(x) for x in ip.split("."))
+    periode = int((time.time() if instant is None else instant) // DUREE_CODE) % 15
+    valeur = periode * 65536 + c * 256 + d
+    return f"{(valeur * MULTIPLICATEUR + DECALAGE) % 10**6:06d}"
+
+
+def adresse_du_code(code, mon_ip):
+    """Retrouve l'adresse de l'hôte : début de notre propre adresse + fin contenue dans le code."""
+    valeur = (int(code) - DECALAGE) * pow(MULTIPLICATEUR, -1, 10**6) % 10**6
+    if valeur >= 15 * 65536:
+        return None
+    c, d = divmod(valeur % 65536, 256)
+    a, b = mon_ip.split(".")[:2]
+    return f"{a}.{b}.{c}.{d}"
 
 
 def _ecrire(sock, message):
@@ -56,8 +79,16 @@ class Liaison:
         self.mon_id, self.accepte = 0, True
         self.etat, self.erreur = "libre", ""  # libre, attente, connexion, connecte, ferme, erreur
         self.verrou = threading.Lock()
+        self.code, self.expiration = "", 0  # côté hôte : code en cours et heure de fin de validité
 
     # ----- hôte -----
+    def nouveau_code(self):
+        maintenant = time.time()
+        self.code, self.expiration = creer_code(ip_locale(), maintenant), maintenant + DUREE_CODE
+
+    def code_valide(self, code):
+        return code == self.code and time.time() < self.expiration
+
     def heberger(self):
         try:
             self.serveur = socket.socket()
@@ -67,6 +98,7 @@ class Liaison:
         except OSError as e:
             self.etat, self.erreur = "erreur", f"Impossible d'ouvrir le port {PORT} : {e}"
             return
+        self.nouveau_code()
         self.etat = "attente"
         threading.Thread(target=self._accepter, daemon=True).start()
 
@@ -76,19 +108,33 @@ class Liaison:
                 connexion, _ = self.serveur.accept()
             except OSError:
                 return
-            with self.verrou:
-                libres = [k for k in range(1, MAX_INVITES + 1) if k not in self.clients]
-                if not libres or not self.accepte:
-                    connexion.close()
-                    continue
+            threading.Thread(target=self._lire_invite, args=(connexion,), daemon=True).start()
+
+    def _admettre(self, connexion, message):
+        """Vérifie le code de l'invité ; renvoie son identifiant, ou None s'il est refusé."""
+        with self.verrou:
+            libres = [k for k in range(1, MAX_INVITES + 1) if k not in self.clients]
+            if not isinstance(message, dict) or not self.code_valide(message.get("code")):
+                _ecrire(connexion, {"type": "refus", "raison": "Code faux ou expiré : demande le code actuel à l'hôte."})
+            elif not libres or not self.accepte:
+                _ecrire(connexion, {"type": "refus", "raison": "La salle est pleine ou la partie a commencé."})
+            else:
                 identifiant = libres[0]
+                _ecrire(connexion, {"type": "id", "id": identifiant})
                 self.clients[identifiant] = connexion
                 self.etat = "connecte"
-            _ecrire(connexion, {"type": "id", "id": identifiant})
-            threading.Thread(target=self._lire_invite, args=(identifiant, connexion), daemon=True).start()
+                return identifiant
+        return None
 
-    def _lire_invite(self, identifiant, connexion):
-        for m in _lignes(connexion):
+    def _lire_invite(self, connexion):
+        lignes = _lignes(connexion)
+        connexion.settimeout(5)  # le code doit arriver tout de suite
+        identifiant = self._admettre(connexion, next(lignes, None))
+        if identifiant is None:
+            connexion.close()
+            return
+        connexion.settimeout(None)
+        for m in lignes:
             if m.get("type") == "nom":
                 self.noms[identifiant] = str(m.get("nom", "Joueur"))[:16]
                 continue
@@ -117,28 +163,39 @@ class Liaison:
             pass
 
     # ----- invité -----
-    def rejoindre(self, adresse):
+    def rejoindre(self, code):
         self.role, self.etat = "invite", "connexion"
-        threading.Thread(target=self._connecter, args=(adresse.strip(),), daemon=True).start()
+        threading.Thread(target=self._connecter, args=(code.replace(" ", ""),), daemon=True).start()
 
-    def _connecter(self, adresse):
+    def _connecter(self, code):
+        adresse = None
+        if len(code) == 6 and code.isascii() and code.isdigit():
+            adresse = adresse_du_code(code, ip_locale())
+        if not adresse:
+            self.erreur, self.etat = "Code invalide : il faut les 6 chiffres donnés par l'hôte.", "erreur"
+            return
+        erreur = ("Connexion impossible : vérifie le code, que vous êtes sur le même réseau "
+                  f"et que le pare-feu laisse passer le port {PORT}.")
         try:
             connexion = socket.create_connection((adresse, PORT), timeout=8)
+            _ecrire(connexion, {"type": "code", "code": code})
+            lignes = _lignes(connexion)
+            reponse = next(lignes, None) or {}
+            if reponse.get("type") != "id":
+                connexion.close()
+                self.erreur, self.etat = reponse.get("raison", erreur), "erreur"
+                return
             connexion.settimeout(None)
-        except (OSError, UnicodeError):
-            self.etat = "erreur"
-            self.erreur = ("Connexion impossible : vérifie l'adresse, que l'hôte a bien créé la partie "
-                           "(pas déjà 6 joueurs) et que le pare-feu laisse passer le port 50555.")
+        except OSError:
+            self.erreur, self.etat = erreur, "erreur"
             return
+        self.mon_id = reponse["id"]
         self.sock, self.etat = connexion, "connecte"
-        threading.Thread(target=self._lire_hote, daemon=True).start()
+        threading.Thread(target=self._lire_hote, args=(lignes,), daemon=True).start()
 
-    def _lire_hote(self):
-        for m in _lignes(self.sock):
-            if m.get("type") == "id":
-                self.mon_id = m["id"]
-            else:
-                self.recus.put(m)
+    def _lire_hote(self, lignes):
+        for m in lignes:
+            self.recus.put(m)
         self.etat = "ferme"
         self.recus.put({"type": "fin_connexion", "de": 0})
 
