@@ -4,7 +4,7 @@ import hashlib
 import json
 import tkinter as tk
 
-from Grille.elo import maj_elo, noter_progres
+from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt
 from Grille.historique import charger
 from GUI.animations import retour_menu
 from GUI.boutons import Pastille
@@ -397,8 +397,11 @@ class Hitori(Multi):
         nouveaux = enregistrer_partie("hitori", self.dif, t, self.erreurs, len(self.aides),
                                       motif=self.motif, grille=cle, refaite=refaite)
         if not refaite:
-            e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), self.n)
-            self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {e} ({d:+d})")
+            if self.duo:  # en duel, seule la place compte
+                e, d = maj_elo_duel([l["moi"] for l in self.lignes()[0]].index(True), self.erreurs)
+            else:
+                e, d = maj_elo(self.dif, t, self.erreurs, len(self.aides), self.n)
+            self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {txt(e)} ({txt(d, True)})")
             if self.duo:
                 self.duo.envoyer({"type": "elo", "elo": e})
         noter_progres()
@@ -436,6 +439,9 @@ class Hitori(Multi):
         self.cv.after(1000, self.chrono)
 
     def quitter(self):
+        if self.duo and not self.fini and any(a["present"] for a in self.adv.values()):
+            self.fini = True
+            maj_elo_duel(None, self.erreurs)  # abandon
         if self.duo:
             self.duo.fermer()
         self.enregistrer_temps()

@@ -4,7 +4,7 @@ horloge, modal, TAG, pal()."""
 import tkinter as tk
 
 from GUI.boutons import Pastille
-from Grille.elo import elo
+from Grille.elo import elo, txt as txt_elo
 from GUI.decorations import creer_cadre
 
 PODIUM = ["#F5C542", "#C9CED6", "#D9955B"]  # or, argent, bronze ; les autres rangs ont une couleur plus neutre
@@ -90,7 +90,7 @@ class Multi:
                                           (76, l["nom"][:10], tk.W, ("Century", 11, "bold" if l["moi"] else "normal")),
                                           (290, droite, tk.E, ("Century", 11))):
                 cv.create_text(x, y + (13 if x == 76 else 18), text=txt, anchor=ancre, font=police, fill=texte, tags=(self.TAG, "tab"))
-            cv.create_text(76, y + 27, text=f"Elo {l.get('elo', '…')}", anchor=tk.W, font=("Century", 8),
+            cv.create_text(76, y + 27, text=f"Elo {txt_elo(l['elo']) if isinstance(l.get('elo'), (int, float)) else '…'}", anchor=tk.W, font=("Century", 8),
                            fill=texte, tags=(self.TAG, "tab"))
             y += 39
 
@@ -125,7 +125,7 @@ class Multi:
                                     font=("Century", 16, "bold" if l["moi"] else "normal"), fill="#222222", tags="final"),
                      cv.create_text(x0 + 550, y + 23, anchor=tk.E, font=("Century", 16), fill="#222222", tags="final",
                                     text=f"{l['temps'] // 60:02d}:{l['temps'] % 60:02d}" if fini else "abandon")]
-            items.append(cv.create_text(x0 + 130, y + 37, text=f"Elo {l.get('elo', '…')}", anchor=tk.W,
+            items.append(cv.create_text(x0 + 130, y + 37, text=f"Elo {txt_elo(l['elo']) if isinstance(l.get('elo'), (int, float)) else '…'}", anchor=tk.W,
                                         font=("Century", 9), fill="#222222", tags="final"))
             for it in items:
                 cv.move(it, 700, 0)  # hors écran, à droite

@@ -2,7 +2,7 @@
 import tkinter as tk
 
 from GUI.boutons import Pastille
-from Grille.elo import NIVEAUX, rang, historique_elo, historique_progres
+from Grille.elo import NIVEAUX, rang, historique_elo, historique_progres, txt
 
 TAG, FOND, POLICE = "graphe", "#373737", "Bell MT"
 GAUCHE, DROITE, HAUT, BAS = 120, 1180, 120, 580
@@ -51,7 +51,7 @@ def graphe_elo(canvas):
     if len(points) <= 60:
         for p in points:
             _rond(canvas, *p, "#4AA3FF")
-    _texte(canvas, 640, 605, f"{len(valeurs)} dernière(s) partie(s) · actuel : {valeurs[-1]}")
+    _texte(canvas, 640, 605, f"{len(valeurs)} dernière(s) partie(s) · actuel : {txt(valeurs[-1])}")
 
 
 def graphe_progres(canvas):

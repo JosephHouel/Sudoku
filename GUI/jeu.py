@@ -3,7 +3,7 @@ import json, math, random, datetime, re, hashlib
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
-from Grille.elo import maj_elo, noter_progres
+from Grille.elo import maj_elo, maj_elo_duel, noter_progres, txt
 from Grille.historique import charger
 from GUI.presse_papiers import copier as copier_texte
 from GUI.animations import retour_menu
@@ -372,8 +372,9 @@ class Jeu(Multi):
 
     def rater(self):
         """Défaite en 3 vies ou au chrono max : perte d'Elo selon l'avancement."""
-        e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False, self.avancement())
-        self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {e} ({d:+d})")
+        e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n, False, self.avancement()) \
+            if not self.duo else maj_elo_duel(None, self.erreurs)
+        self.cv.itemconfig(self.message, text=self.cv.itemcget(self.message, "text") + f"\nElo {txt(e)} ({txt(d, True)})")
 
     def resoudre(self):
         """Solution d'un puzzle classique ou windoku (pour le bouton Aide)."""
@@ -932,8 +933,12 @@ class Jeu(Multi):
                                           self.vies_on.get(), self.limite_on.get(), self.info.get("motif"),
                                           cle, refaite)
             if not refaite:
-                e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n)
-                self.recap += f"\nElo {e} ({d:+d})"
+                if self.duo:  # en duel, seule la place compte
+                    e, d = maj_elo_duel([l["moi"] for l in self.lignes()[0]].index(True), self.erreurs)
+                else:
+                    e, d = maj_elo(self.dif, self.temps, self.erreurs, len(self.aides), self.n,
+                                   defi=self.vies_on.get() or self.limite_on.get())
+                self.recap += f"\nElo {txt(e)} ({txt(d, True)})"
                 if self.duo:
                     self.duo.envoyer({"type": "elo", "elo": e})
             noter_progres()
@@ -1070,6 +1075,9 @@ class Jeu(Multi):
             self.joue = 0
 
     def quitter(self):
+        if self.duo and not self.fini and any(a["present"] for a in self.adv.values()):
+            self.fini = True
+            maj_elo_duel(None, self.erreurs)  # abandon
         if self.duo:
             self.duo.fermer()
         self.enregistrer_temps()

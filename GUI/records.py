@@ -5,7 +5,7 @@ from GUI.widgets import creer_boutton_arrondi, survole_non_survole
 from GUI.animations import retour_menu
 from GUI.decorations import creer_cadre
 from Grille.historique import charger, MODES, SUCCES, CATEGORIES
-from Grille.elo import elo, niveau
+from Grille.elo import elo, niveau, txt
 from GUI.boutons import Pastille
 from GUI.succes import aller_succes
 from GUI.graphes import graphe_elo, graphe_progres
@@ -77,7 +77,7 @@ def aller_records(canvas: tk.Canvas) -> None:
     if pct:
         canvas.create_rectangle(250, 524, 250 + 840 * pct / 100, 540, fill=teinte, outline="",
                                 tags=(TAG, "lien_progres"))
-    canvas.create_text(1240, 532, text=f"Elo {elo()}", anchor=tk.E, fill=BLANC, font=(POLICE, 17, "bold"),
+    canvas.create_text(1240, 532, text=f"Elo {txt(elo())}", anchor=tk.E, fill=BLANC, font=(POLICE, 17, "bold"),
                        tags=(TAG, "lien_elo"))
     for lien, ouvrir in (("lien_elo", graphe_elo), ("lien_progres", graphe_progres)):
         canvas.tag_bind(lien, "<Button-1>", lambda e, f=ouvrir: f(canvas))
