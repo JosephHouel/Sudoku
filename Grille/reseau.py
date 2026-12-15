@@ -1,6 +1,7 @@
 """Liaison réseau sur le même réseau local : un hôte (joueur 0) et jusqu'à 5 invités, en étoile.
 L'hôte relaie à tous les autres les messages reçus ; chaque message porte l'identifiant « de » de son auteur."""
 import json
+import os
 import queue
 import secrets
 import socket
@@ -10,6 +11,24 @@ import time
 PORT = 50555
 MAX_INVITES = 5
 DUREE_CODE = 10 * 60  # durée de validité d'un code, en secondes
+
+
+def _lire_relais():
+    """Adresse du relais (« machine:port »), prise dans la variable SUDOKU_RELAIS ou dans le fichier relais.txt
+    à la racine du projet. Sans relais, le jeu reste en réseau local uniquement."""
+    texte = os.environ.get("SUDOKU_RELAIS", "")
+    if not texte:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "relais.txt"),
+                      encoding="utf-8") as f:
+                texte = f.read()
+        except OSError:
+            return None
+    machine, _, port = texte.strip().rpartition(":")
+    return (machine, int(port)) if machine and port.isdigit() else None
+
+
+RELAIS = _lire_relais()  # le relais ne sert qu'à relier les joueurs : tout le monde s'y connecte en sortant, sans ouvrir de port
 
 
 def ip_locale():
@@ -45,6 +64,14 @@ def chercher_hote(code):
             except OSError:
                 pass
     return None
+
+
+def _couper(sock):
+    for action in (lambda: sock.shutdown(socket.SHUT_RDWR), lambda: sock.close()):
+        try:
+            action()
+        except OSError:
+            pass
 
 
 def _ecrire(sock, message):
@@ -83,6 +110,7 @@ class Liaison:
         self.verrou = threading.Lock()
         self.code, self.expiration = "", 0  # côté hôte : code en cours et heure de fin de validité
         self.annonce = None  # côté hôte : répond aux invités qui cherchent la partie
+        self.fentes = set()  # côté hôte : connexions en attente ouvertes vers le relais
 
     # ----- hôte -----
     def nouveau_code(self):
@@ -90,11 +118,13 @@ class Liaison:
         while self.code == ancien:  # tiré au hasard : aucun rapport avec l'adresse IP
             self.code = f"{secrets.randbelow(10**6):06d}"
         self.expiration = time.time() + DUREE_CODE
+        self._fermer_fentes()  # les fentes du relais portaient l'ancien code : elles se rouvrent avec le nouveau
 
     def code_valide(self, code):
         return code == self.code and time.time() < self.expiration
 
     def heberger(self):
+        erreur = None
         try:
             self.serveur = socket.socket()
             self.serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -104,12 +134,58 @@ class Liaison:
             self.annonce.bind(("", PORT))
             self.annonce.settimeout(0.5)
         except OSError as e:
-            self.etat, self.erreur = "erreur", f"Impossible d'ouvrir le port {PORT} : {e}"
-            return
+            erreur, self.serveur, self.annonce = f"Impossible d'ouvrir le port {PORT} : {e}", None, None
+            if not RELAIS:
+                self.etat, self.erreur = "erreur", erreur
+                return
         self.nouveau_code()
         self.etat = "attente"
-        threading.Thread(target=self._accepter, daemon=True).start()
-        threading.Thread(target=self._repondre, daemon=True).start()
+        if self.serveur:  # réseau local
+            threading.Thread(target=self._accepter, daemon=True).start()
+            threading.Thread(target=self._repondre, daemon=True).start()
+        if RELAIS:  # plusieurs « fentes » ouvertes vers le relais : chaque invité en prend une
+            for _ in range(MAX_INVITES):
+                threading.Thread(target=self._fente, daemon=True).start()
+
+    def _fente(self):
+        """Connexion sortante vers le relais, qui attend qu'un invité vienne la prendre."""
+        echecs = 0
+        while self.accepte:
+            try:
+                s = socket.create_connection(RELAIS, timeout=8)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                _ecrire(s, {"type": "relais", "role": "hote", "code": self.code})
+                s.settimeout(None)
+            except OSError:
+                echecs += 1
+                if echecs >= 3 and not self.serveur and not self.clients:
+                    self.etat = "erreur"
+                    self.erreur = f"Relais injoignable ({RELAIS[0]}:{RELAIS[1]}) : vérifie ta connexion Internet."
+                    return
+                time.sleep(2)
+                continue
+            echecs = 0
+            with self.verrou:
+                self.fentes.add(s)
+            try:
+                octet = s.recv(1, socket.MSG_PEEK)  # attend qu'un invité arrive (sans consommer ses données)
+            except OSError:
+                octet = b""
+            with self.verrou:
+                self.fentes.discard(s)
+            if not octet:  # fente fermée (nouveau code, relais redémarré...) : on en rouvre une
+                _couper(s)
+                time.sleep(0.3)
+                continue
+            threading.Thread(target=self._fente, daemon=True).start()  # une nouvelle fente remplace celle-ci
+            self._lire_invite(s)
+            return
+
+    def _fermer_fentes(self):
+        with self.verrou:
+            fentes = list(self.fentes)
+        for s in fentes:
+            _couper(s)
 
     def _repondre(self):
         """Ne répond qu'à ceux qui donnent le bon code, tant que la salle est ouverte."""
@@ -180,6 +256,7 @@ class Liaison:
     def arreter_accepter(self):
         """La partie commence : plus personne ne peut entrer."""
         self.accepte = False
+        self._fermer_fentes()
         try:
             self.serveur.close()
         except (OSError, AttributeError):
@@ -190,20 +267,40 @@ class Liaison:
         self.role, self.etat = "invite", "connexion"
         threading.Thread(target=self._connecter, args=(code.replace(" ", ""),), daemon=True).start()
 
+    def _via_relais(self, code):
+        """Cherche la partie par le relais : renvoie (connexion, lignes) si l'hôte y est, sinon None."""
+        try:
+            connexion = socket.create_connection(RELAIS, timeout=8)
+            _ecrire(connexion, {"type": "relais", "role": "invite", "code": code})
+            lignes = _lignes(connexion)
+            if (next(lignes, None) or {}).get("type") == "ok":
+                return connexion, lignes
+            connexion.close()
+        except OSError:
+            pass
+        return None
+
     def _connecter(self, code):
         if not (len(code) == 6 and code.isascii() and code.isdigit()):
             self.erreur, self.etat = "Code invalide : il faut les 6 chiffres donnés par l'hôte.", "erreur"
             return
         erreur = ("Connexion impossible : vérifie le code, que vous êtes sur le même réseau "
                   f"et que le pare-feu laisse passer le port {PORT}.")
-        adresse = chercher_hote(code)
-        if not adresse:
-            self.erreur, self.etat = "Partie introuvable : code faux ou expiré, autre réseau, ou pare-feu.", "erreur"
-            return
+        pris = self._via_relais(code) if RELAIS else None
+        if pris is None:  # pas de relais, ou hôte absent du relais : on cherche sur le réseau local
+            adresse = chercher_hote(code)
+            if not adresse:
+                self.erreur, self.etat = "Partie introuvable : code faux ou expiré, autre réseau, ou pare-feu.", "erreur"
+                return
+            try:
+                connexion = socket.create_connection((adresse, PORT), timeout=8)
+                pris = connexion, _lignes(connexion)
+            except OSError:
+                self.erreur, self.etat = erreur, "erreur"
+                return
+        connexion, lignes = pris
         try:
-            connexion = socket.create_connection((adresse, PORT), timeout=8)
             _ecrire(connexion, {"type": "code", "code": code})
-            lignes = _lignes(connexion)
             reponse = next(lignes, None) or {}
             if reponse.get("type") != "id":
                 connexion.close()
@@ -240,6 +337,7 @@ class Liaison:
 
     def fermer(self):
         self.accepte = False
+        self._fermer_fentes()
         for s in [self.sock, self.serveur, *self.clients.values()]:
             for action in (lambda: s.shutdown(socket.SHUT_RDWR), lambda: s.close()):  # shutdown : l'autre côté est prévenu tout de suite
                 try:

@@ -8,7 +8,7 @@ from GUI.boutons import Pastille
 from GUI.fenetre import LARGEUR_PIXEL_FENETRE, HAUTEUR_PIXEL_FENETRE
 from GUI.hitori import Hitori, generer_hitori
 from GUI.jeu import Jeu, generer
-from Grille.reseau import Liaison, DUREE_CODE
+from Grille.reseau import Liaison, DUREE_CODE, RELAIS
 
 MODES = ["sudoku", "windoku", "consécutif", "chaos", "kenken", "kakuro", "16x16", "diagonal", "killer", "hitori"]
 DIFS = {1: "Facile", 2: "Moyen", 3: "Difficile", 4: "Très difficile"}
@@ -39,8 +39,10 @@ class PageDuo:
         self.entree.bind("<Return>", lambda e: self.rejoindre())
         cv.create_window(950, 240, window=self.entree, tags=TAG)
         Pastille(cv, (950, 316), 260, 50, "Rejoindre", self.rejoindre, style="bleu", **p)
+        portee = ("Les joueurs peuvent être n'importe où : tout passe par le relais, sans toucher au pare-feu. " if RELAIS
+                  else "Tous les joueurs doivent être sur le même réseau (même Wi-Fi). ")
         cv.create_text(640, 415, width=1050, fill="#BBBBBB", font=("Century", 11), justify=tk.CENTER, tags=TAG,
-                       text=(f"Tous les joueurs doivent être sur le même réseau (même Wi-Fi). L'hôte crée la salle, "
+                       text=(f"{portee}L'hôte crée la salle, "
                              f"les autres tapent son code à 6 chiffres (valable {DUREE_CODE // 60} min). Jusqu'à 5 amis peuvent le rejoindre, "
                              "puis l'hôte lance la partie. Le classement se remplit au fur et à mesure des arrivées."))
         self.liste = cv.create_text(640, 495, width=1050, fill="#ffffff", font=("Century", 14, "bold"),
